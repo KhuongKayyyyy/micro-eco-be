@@ -3,6 +3,7 @@ package com.example.productService.service.impl;
 import com.example.productService.dto.brand.BrandRequest;
 import com.example.productService.dto.brand.BrandResponse;
 import com.example.productService.entity.Brand;
+import com.example.productService.exceptions.BrandAlreadyExistException;
 import com.example.productService.mapper.BrandMapper;
 import com.example.productService.repository.BrandRepository;
 import com.example.productService.service.BrandService;
@@ -19,6 +20,9 @@ public class BrandServiceImpl implements BrandService {
 
     @Override
     public BrandResponse create(BrandRequest request) {
+        if (repository.existsByName(request.getName())) {
+            throw new BrandAlreadyExistException(request.getName());
+        }
         Brand entity = BrandMapper.toEntity(request);
         return BrandMapper.toResponse(repository.save(entity));
     }
