@@ -3,6 +3,7 @@ package com.example.productService.service.impl;
 import com.example.productService.dto.product.ProductCreateResponse;
 import com.example.productService.dto.product.ProductRequest;
 import com.example.productService.dto.product.ProductResponse;
+import com.example.productService.dto.product.ProductSummaryResponse;
 import com.example.productService.dto.brand.BrandResponse;
 import com.example.productService.dto.product_category.ProductCategoryResponse;
 import com.example.productService.entity.Product;
@@ -35,10 +36,10 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    public List<ProductResponse> getAll() {
+    public List<ProductSummaryResponse> getAll() {
         return repository.findAll()
                 .stream()
-                .map(this::toResponse)
+                .map(ProductMapper::toSummaryResponse)
                 .toList();
     }
 

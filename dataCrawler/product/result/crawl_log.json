@@ -1,0 +1,23 @@
+{
+  "summary": {
+    "listing": {
+      "total_cases": 465,
+      "pass_cases": 465,
+      "fail_cases": 0,
+      "pass_percent": 100.0
+    },
+    "detail": {
+      "total_cases": 465,
+      "pass_cases": 465,
+      "fail_cases": 0,
+      "pass_percent": 100.0
+    },
+    "overall": {
+      "total_cases": 930,
+      "pass_cases": 930,
+      "fail_cases": 0,
+      "pass_percent": 100.0
+    }
+  },
+  "failed_cases": []
+}

@@ -1,0 +1,126 @@
+[{
+  "_id": {
+    "$oid": "69d0cfa3795b962385a9e83e"
+  },
+  "image": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSz3mIf7riOXklE3zlfN3oCgFQJTZEBIel7Jw&s",
+  "link": "https://cellphones.com.vn/mobile/apple.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd64f1cd0fda7f1222f42"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:100/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Samsung-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/samsung.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd6601cd0fda7f1222f43"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/XIAOMI-new-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/xiaomi.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd6781cd0fda7f1222f44"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Oppo-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/oppo.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd965b97d6742174c2c64"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/TECNO-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/tecno.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd971b97d6742174c2c65"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Honor-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/honor.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd97cb97d6742174c2c66"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Nubia-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/nubia.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd987b97d6742174c2c67"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/SONY-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/sony.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd994b97d6742174c2c68"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Nokia-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/nokia.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd9a3b97d6742174c2c69"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Infinix-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/infinix.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd9b0b97d6742174c2c6a"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Nothing-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/nothing-phone.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd9c2b97d6742174c2c6b"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Mastel-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/masstel.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd9dfb97d6742174c2c6c"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Realme-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/realme.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd9f1b97d6742174c2c6d"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/HUAWEI-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/huawei.html"
+},
+{
+  "_id": {
+    "$oid": "69ddd9ffb97d6742174c2c6e"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/MEIZU-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/meizu.html"
+},
+{
+  "_id": {
+    "$oid": "69ddda0eb97d6742174c2c6f"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/Vivo-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/vivo.html"
+},
+{
+  "_id": {
+    "$oid": "69ddda1db97d6742174c2c70"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/ONEPLUS-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/oneplus.html"
+},
+{
+  "_id": {
+    "$oid": "69ddda2bb97d6742174c2c71"
+  },
+  "image": "https://cdn2.cellphones.com.vn/insecure/rs:fill:0:50/q:30/plain/https://cellphones.com.vn/media/wysiwyg/Web/Brand/ASUS-240x50.png",
+  "link": "https://cellphones.com.vn/mobile/asus.html"
+}]

@@ -4,6 +4,7 @@ import com.example.productService.dto.brand.BrandResponse;
 import com.example.productService.dto.product.ProductCreateResponse;
 import com.example.productService.dto.product.ProductRequest;
 import com.example.productService.dto.product.ProductResponse;
+import com.example.productService.dto.product.ProductSummaryResponse;
 import com.example.productService.dto.product_category.ProductCategoryResponse;
 import com.example.productService.entity.Product;
 
@@ -15,9 +16,11 @@ public class ProductMapper {
                 .name(request.getName())
                 .description(request.getDescription())
                 .price(request.getPrice())
+                .videoURL(request.getVideoURL())
                 .brandId(request.getBrandId())
                 .categoryId(request.getCategoryId())
                 .attributes(toAttributeEntityList(request.getAttributes()))
+                .variants(toVariantEntityList(request.getVariants()))
                 .images(request.getImages())
                 .build();
     }
@@ -33,6 +36,7 @@ public class ProductMapper {
                 .brand(brand)
                 .category(category)
                 .attributes(toAttributeResponseList(entity.getAttributes()))
+                .variants(toVariantResponseList(entity.getVariants()))
                 .images(entity.getImages())
                 .build();
     }
@@ -46,7 +50,17 @@ public class ProductMapper {
                 .brandId(entity.getBrandId())
                 .categoryId(entity.getCategoryId())
                 .attributes(toCreateAttributeResponseList(entity.getAttributes()))
+                .variants(toCreateVariantResponseList(entity.getVariants()))
                 .images(entity.getImages())
+                .build();
+    }
+
+    public static ProductSummaryResponse toSummaryResponse(Product entity) {
+        return ProductSummaryResponse.builder()
+                .image(firstImage(entity.getImages()))
+                .name(entity.getName())
+                .price(entity.getPrice())
+                .description(entity.getDescription())
                 .build();
     }
 
@@ -57,6 +71,7 @@ public class ProductMapper {
         entity.setBrandId(request.getBrandId());
         entity.setCategoryId(request.getCategoryId());
         entity.setAttributes(toAttributeEntityList(request.getAttributes()));
+        entity.setVariants(toVariantEntityList(request.getVariants()));
         entity.setImages(request.getImages());
     }
 
@@ -103,6 +118,62 @@ public class ProductMapper {
                         .value(attribute.getValue())
                         .build())
                 .toList();
+    }
+
+    private static List<Product.ProductVariant> toVariantEntityList(
+            List<ProductRequest.ProductVariantRequest> variants
+    ) {
+        if (variants == null) {
+            return null;
+        }
+
+        return variants.stream()
+                .map(variant -> Product.ProductVariant.builder()
+                        .name(variant.getName())
+                        .value(variant.getValue())
+                        .image(variant.getImage())
+                        .build())
+                .toList();
+    }
+
+    private static List<ProductResponse.ProductVariantResponse> toVariantResponseList(
+            List<Product.ProductVariant> variants
+    ) {
+        if (variants == null) {
+            return null;
+        }
+
+        return variants.stream()
+                .map(variant -> ProductResponse.ProductVariantResponse.builder()
+                        .name(variant.getName())
+                        .value(variant.getValue())
+                        .image(variant.getImage())
+                        .build())
+                .toList();
+    }
+
+    private static List<ProductCreateResponse.ProductVariantResponse> toCreateVariantResponseList(
+            List<Product.ProductVariant> variants
+    ) {
+        if (variants == null) {
+            return null;
+        }
+
+        return variants.stream()
+                .map(variant -> ProductCreateResponse.ProductVariantResponse.builder()
+                        .name(variant.getName())
+                        .value(variant.getValue())
+                        .image(variant.getImage())
+                        .build())
+                .toList();
+    }
+
+    private static String firstImage(List<String> images) {
+        if (images == null || images.isEmpty()) {
+            return null;
+        }
+
+        return images.getFirst();
     }
 }
 

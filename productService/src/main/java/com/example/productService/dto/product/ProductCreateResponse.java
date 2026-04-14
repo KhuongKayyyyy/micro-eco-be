@@ -16,6 +16,7 @@ public class ProductCreateResponse {
     private String brandId;
     private String categoryId;
     private List<ProductAttributeResponse> attributes;
+    private List<ProductVariantResponse> variants;
     private List<String> images;
 
     @Data
@@ -23,6 +24,14 @@ public class ProductCreateResponse {
     public static class ProductAttributeResponse {
         private String name;
         private String value;
+    }
+
+    @Data
+    @Builder
+    public static class ProductVariantResponse {
+        private String name;
+        private String value;
+        private String image;
     }
 }
 

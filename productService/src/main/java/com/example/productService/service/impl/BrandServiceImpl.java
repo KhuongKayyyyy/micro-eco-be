@@ -2,20 +2,32 @@ package com.example.productService.service.impl;
 
 import com.example.productService.dto.brand.BrandRequest;
 import com.example.productService.dto.brand.BrandResponse;
+import com.example.productService.exceptions.ProductCategoryNotFoundException;
 import com.example.productService.entity.Brand;
+import com.example.productService.entity.Product;
 import com.example.productService.exceptions.BrandAlreadyExistException;
 import com.example.productService.mapper.BrandMapper;
 import com.example.productService.repository.BrandRepository;
+import com.example.productService.repository.ProductCategoryRepository;
+import com.example.productService.repository.ProductRepository;
 import com.example.productService.service.BrandService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+
 
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
 public class BrandServiceImpl implements BrandService {
     private final BrandRepository repository;
+    private final ProductRepository productRepository;
+    private final ProductCategoryRepository productCategoryRepository;
+    private final MongoTemplate mongoTemplate;
 
 
     @Override
@@ -42,6 +54,24 @@ public class BrandServiceImpl implements BrandService {
         return BrandMapper.toResponse(entity);
     }
 
+    @Override
+    public List<BrandResponse> findByCategoryId(String categoryId) {
+        if (!productCategoryRepository.existsById(categoryId)) {
+            throw new ProductCategoryNotFoundException(categoryId);
+        }
+
+        List<String> brandIds = mongoTemplate
+                .query(Product.class)
+                .distinct("brandId")
+                .matching(Query.query(Criteria.where("categoryId").is(categoryId)))
+                .as(String.class)
+                .all();
+
+        return repository.findAllById(brandIds)
+                .stream()
+                .map(BrandMapper::toResponse)
+                .toList();
+    }
     @Override
     public BrandResponse update(String id, BrandRequest request) {
         Brand entity = repository.findById(id)

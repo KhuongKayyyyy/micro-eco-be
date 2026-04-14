@@ -13,11 +13,13 @@ import java.util.List;
 public class ProductResponse {
     private String id;
     private String name;
+    private String videoURL;
     private String description;
     private BigDecimal price;
     private BrandResponse brand;
     private ProductCategoryResponse category;
     private List<ProductAttributeResponse> attributes;
+    private List<ProductVariantResponse> variants;
     private List<String> images;
 
     @Data
@@ -25,6 +27,14 @@ public class ProductResponse {
     public static class ProductAttributeResponse {
         private String name;
         private String value;
+    }
+
+    @Data
+    @Builder
+    public static class ProductVariantResponse {
+        private String name;
+        private String value;
+        private String image;
     }
 }
 

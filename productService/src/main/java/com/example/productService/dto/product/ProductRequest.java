@@ -12,11 +12,13 @@ public class ProductRequest {
     private String name;
     private String description;
     private BigDecimal price;
+    private String videoURL;
     @NotBlank
     private String brandId;
     @NotBlank
     private String categoryId;
     private List<ProductAttributeRequest> attributes;
+    private List<ProductVariantRequest> variants;
     private List<@NotBlank String> images;
 
     @Data
@@ -25,6 +27,14 @@ public class ProductRequest {
         private String name;
         @NotBlank
         private String value;
+    }
+    @Data
+    public static class ProductVariantRequest {
+        @NotBlank
+        private String name;
+        @NotBlank
+        private String value;
+        private String image;
     }
 }
 

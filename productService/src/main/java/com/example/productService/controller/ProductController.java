@@ -3,6 +3,7 @@ package com.example.productService.controller;
 import com.example.productService.dto.product.ProductRequest;
 import com.example.productService.dto.product.ProductCreateResponse;
 import com.example.productService.dto.product.ProductResponse;
+import com.example.productService.dto.product.ProductSummaryResponse;
 import com.example.productService.service.ProductService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +23,7 @@ public class ProductController {
     }
 
     @GetMapping
-    public List<ProductResponse> getAll() {
+    public List<ProductSummaryResponse> getAll() {
         return productService.getAll();
     }
 
