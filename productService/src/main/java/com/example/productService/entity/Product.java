@@ -19,6 +19,10 @@ import java.util.List;
         name = "category_brand_idx",
         def = "{'categoryId': 1, 'brandId': 1}"
 )
+@CompoundIndex(
+        name = "attributes_idx",
+        def = "{'attributes.name': 1, 'attributes.value': 1}"
+)
 public class Product {
     @Id
     private String id;

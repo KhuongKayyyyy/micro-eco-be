@@ -22,6 +22,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -34,6 +35,10 @@ import org.bson.types.Decimal128;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -93,7 +98,20 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public Page<ProductSummaryResponse> search(ProductFilterRequest req) {
-        Pageable pageable = PageRequest.of(req.getPage(), req.getSize());
+        boolean hasSortBy = StringUtils.hasText(req.getSortBy());
+        boolean hasSortDirection = StringUtils.hasText(req.getSortDirection());
+
+        Pageable pageable;
+        if (!hasSortBy && !hasSortDirection) {
+            // No explicit sort requested: keep Mongo default natural order.
+            pageable = PageRequest.of(req.getPage(), req.getSize());
+        } else {
+            String sortBy = hasSortBy ? req.getSortBy() : "id";
+            Sort.Direction direction = "asc".equalsIgnoreCase(req.getSortDirection())
+                    ? Sort.Direction.ASC
+                    : Sort.Direction.DESC;
+            pageable = PageRequest.of(req.getPage(), req.getSize(), Sort.by(direction, sortBy));
+        }
 
         Query query = new Query();
 
@@ -105,8 +123,15 @@ public class ProductServiceImpl implements ProductService {
             query.addCriteria(Criteria.where("brandId").is(req.getBrandId()));
         }
 
-        if (req.getMinPrice() != null || req.getMaxPrice() != null) {
+        if (Boolean.TRUE.equals(req.getAvailable())
+                || req.getMinPrice() != null
+                || req.getMaxPrice() != null) {
+
             Criteria priceCriteria = Criteria.where("price");
+
+            if (Boolean.TRUE.equals(req.getAvailable())) {
+                priceCriteria = priceCriteria.ne(0);
+            }
 
             if (req.getMinPrice() != null) {
                 priceCriteria = priceCriteria.gte(req.getMinPrice());
@@ -119,16 +144,59 @@ public class ProductServiceImpl implements ProductService {
             query.addCriteria(priceCriteria);
         }
 
+        // Build criteria for attribute searches with OR logic
+        List<Criteria> attributeCriteria = new ArrayList<>();
+        addAttributeCriteria(attributeCriteria, "Dung lượng RAM", req.getRam());
+        addAttributeCriteria(attributeCriteria, "Chipset", req.getChipset());
+        addAttributeCriteria(attributeCriteria, "Hệ điều hành", req.getOperatingSystem());
+        addAttributeCriteria(attributeCriteria, "Bộ nhớ trong", req.getStorage());
+        addAttributeCriteria(attributeCriteria, "Tính năng đặc biệt", req.getSpecialFeatures());
+        addAttributeCriteria(attributeCriteria, "Tính năng camera", req.getCameraFeatures());
+        addAttributeCriteria(attributeCriteria, "Tần số quét", req.getRefreshRate());
+        addAttributeCriteria(attributeCriteria, "Kiểu màn hình", req.getScreenType());
+        addAttributeCriteria(attributeCriteria, "Công nghệ NFC", req.getNfc());
+
+        if (!attributeCriteria.isEmpty()) {
+            query.addCriteria(new Criteria().andOperator(attributeCriteria.toArray(Criteria[]::new)));
+        }
+
         long total = mongoTemplate.count(query, Product.class);
 
         query.with(pageable);
 
         List<ProductSummaryResponse> result = mongoTemplate.find(query, Product.class)
                 .stream()
+                .distinct()
                 .map(ProductMapper::toSummaryResponse)
+                .collect(Collectors.toCollection(HashSet::new))
+                .stream()
                 .toList();
 
         return new PageImpl<>(result, pageable, total);
+    }
+
+    private void addAttributeCriteria(List<Criteria> andCriteria, String attributeName, String attributeValues) {
+        if (!StringUtils.hasText(attributeValues)) return;
+
+        String[] values = attributeValues.split(",");
+        List<Criteria> orCriteria = new ArrayList<>();
+
+        for (String value : values) {
+            String trimmed = value.trim();
+            if (StringUtils.hasText(trimmed)) {
+                orCriteria.add(
+                        Criteria.where("attributes")
+                                .elemMatch(
+                                        Criteria.where("name").is(attributeName)
+                                                .and("value").regex(".*" + Pattern.quote(trimmed) + ".*", "i")
+                                )
+                );
+            }
+        }
+
+        if (!orCriteria.isEmpty()) {
+            andCriteria.add(new Criteria().orOperator(orCriteria.toArray(new Criteria[0])));
+        }
     }
 
     private Long toLong(Object value) {
