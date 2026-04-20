@@ -32,8 +32,7 @@ public class ProductRequest {
     public static class ProductVariantRequest {
         @NotBlank
         private String name;
-        @NotBlank
-        private String value;
+        private BigDecimal price;
         private String image;
     }
 }

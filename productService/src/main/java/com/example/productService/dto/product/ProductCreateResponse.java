@@ -30,7 +30,7 @@ public class ProductCreateResponse {
     @Builder
     public static class ProductVariantResponse {
         private String name;
-        private String value;
+        private BigDecimal price;
         private String image;
     }
 }

@@ -57,7 +57,7 @@ public class Product {
     @Builder
     public static class ProductVariant {
         private String name;
-        private String value;
+        private BigDecimal price;
         private String image;
     }
 

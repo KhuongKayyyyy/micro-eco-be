@@ -57,6 +57,7 @@ public class ProductMapper {
 
     public static ProductSummaryResponse toSummaryResponse(Product entity) {
         return ProductSummaryResponse.builder()
+                .id(entity.getId())
                 .image(firstImage(entity.getImages()))
                 .name(entity.getName())
                 .price(entity.getPrice())
@@ -130,7 +131,7 @@ public class ProductMapper {
         return variants.stream()
                 .map(variant -> Product.ProductVariant.builder()
                         .name(variant.getName())
-                        .value(variant.getValue())
+                        .price(variant.getPrice())
                         .image(variant.getImage())
                         .build())
                 .toList();
@@ -146,7 +147,7 @@ public class ProductMapper {
         return variants.stream()
                 .map(variant -> ProductResponse.ProductVariantResponse.builder()
                         .name(variant.getName())
-                        .value(variant.getValue())
+                        .price(variant.getPrice())
                         .image(variant.getImage())
                         .build())
                 .toList();
@@ -162,7 +163,7 @@ public class ProductMapper {
         return variants.stream()
                 .map(variant -> ProductCreateResponse.ProductVariantResponse.builder()
                         .name(variant.getName())
-                        .value(variant.getValue())
+                        .price(variant.getPrice())
                         .image(variant.getImage())
                         .build())
                 .toList();
