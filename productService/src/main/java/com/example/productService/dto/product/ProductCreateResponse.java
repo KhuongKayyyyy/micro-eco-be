@@ -15,8 +15,10 @@ public class ProductCreateResponse {
     private BigDecimal price;
     private String brandId;
     private String categoryId;
+    private String groupKey;
+    private String configName;
     private List<ProductAttributeResponse> attributes;
-    private List<ProductVariantResponse> variants;
+    private List<ProductSkuResponse> skus;
     private List<String> images;
 
     @Data
@@ -28,10 +30,10 @@ public class ProductCreateResponse {
 
     @Data
     @Builder
-    public static class ProductVariantResponse {
-        private String name;
-        private String value;
+    public static class ProductSkuResponse {
+        private String sku;
+        private String color;
+        private BigDecimal price;
         private String image;
     }
 }
-

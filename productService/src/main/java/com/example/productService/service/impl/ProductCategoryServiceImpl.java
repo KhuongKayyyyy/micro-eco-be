@@ -40,7 +40,7 @@ public class ProductCategoryServiceImpl implements ProductCategoryService {
     @Override
     public List<ProductCategoryResponse> findByParentId(String parentId) {
 
-        // check parent tồn tại
+        // check that the parent exists
         if (parentId != null) {
             repository.findById(parentId)
                     .orElseThrow(() -> new RuntimeException("Parent category not found"));
