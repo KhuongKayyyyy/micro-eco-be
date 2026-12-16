@@ -4,3 +4,6 @@ target/
 .DS_Store
 *.log
 .idea/workspace.xml
+dataCrawler/catalog/result/
+__pycache__/
+*.pyc

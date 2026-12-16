@@ -28,10 +28,18 @@ public interface ProductService {
 
     ProductSnapshotResponse getSnapshot(String productId);
 
+    /** Immutable data of one SKU at order time (price comes from the SKU, never from the client). */
+    ProductSnapshotResponse getSkuSnapshot(String sku);
+
+    /** All configurations of the model a product belongs to, ordered by price. */
+    List<ProductResponse> getConfigs(String productId);
+
+    /** Same as {@link #getConfigs(String)} but looked up by product name (used by micro-eco-ui). */
+    List<ProductResponse> getConfigsByName(String name);
+
     void updateStatus(String id, String status);
 
     SearchSuggestResponse suggest(String keyword);
 
     ProductCompareResponse compare(List<String> productIds);
 }
-

@@ -35,3 +35,4 @@ plus tracing (`management.zipkin...` -> http://localhost:9411/api/v2/spans, samp
 2. `cd shared && mvn clean install` (all services depend on it).
 3. `cd <service> && mvn spring-boot:run`.
 4. Zipkin UI http://localhost:9411 · health `GET http://localhost:<port>/actuator/health`.
+5. Swagger UI `http://localhost:<port>/swagger-ui.html` · OpenAPI JSON `/v3/api-docs` (springdoc 2.8.13, added via `shared` → every service; re-`mvn -pl . install` shared after changing it).

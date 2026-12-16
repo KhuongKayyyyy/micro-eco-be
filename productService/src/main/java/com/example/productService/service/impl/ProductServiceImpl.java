@@ -16,6 +16,7 @@ import com.example.productService.repository.BrandRepository;
 import com.example.productService.repository.ProductCategoryRepository;
 import com.example.productService.repository.ProductRepository;
 import com.example.productService.service.ProductService;
+import com.example.shared.exception.NotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -53,8 +54,11 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public ProductCreateResponse create(ProductRequest request) {
         validateReferences(request);
-        Product entity = ProductMapper.toEntity(request);
-        return ProductMapper.toCreateResponse(repository.save(entity));
+        Product entity = repository.save(ProductMapper.toEntity(request));
+        if (ProductMapper.ensureSkus(entity)) {
+            entity = repository.save(entity);
+        }
+        return ProductMapper.toCreateResponse(entity);
     }
 
     @Override
@@ -118,7 +122,11 @@ public class ProductServiceImpl implements ProductService {
         Query query = new Query();
 
         if (StringUtils.hasText(req.getCategoryId())) {
-            query.addCriteria(Criteria.where("categoryId").is(req.getCategoryId()));
+            // Match root category OR any sub-category/collection (e.g. Laptop > Gaming)
+            query.addCriteria(new Criteria().orOperator(
+                    Criteria.where("categoryId").is(req.getCategoryId()),
+                    Criteria.where("subCategoryIds").is(req.getCategoryId())
+            ));
         }
 
         if (StringUtils.hasText(req.getBrandId())) {
@@ -232,17 +240,18 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public ProductResponse getById(String id) {
         Product entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Product not found"));
+                .orElseThrow(() -> new NotFoundException("Product", id));
         return toResponse(entity);
     }
 
     @Override
     public ProductResponse update(String id, ProductRequest request) {
         Product entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Product not found"));
+                .orElseThrow(() -> new NotFoundException("Product", id));
 
         validateReferences(request);
         ProductMapper.updateEntity(entity, request);
+        ProductMapper.ensureSkus(entity);
 
         return toResponse(repository.save(entity));
     }
@@ -255,7 +264,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public ProductDetailResponse getDetailById(String id) {
         Product entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Product not found"));
+                .orElseThrow(() -> new NotFoundException("Product", id));
 
         Brand brand = brandRepository.findById(entity.getBrandId())
                 .orElseThrow(() -> new BrandNotFoundException(entity.getBrandId()));
@@ -263,24 +272,31 @@ public class ProductServiceImpl implements ProductService {
         ProductCategory category = productCategoryRepository.findById(entity.getCategoryId())
                 .orElseThrow(() -> new ProductCategoryNotFoundException(entity.getCategoryId()));
 
+        BigDecimal salePrice = resolveSalePrice(entity.getPrice());
+        BigDecimal listPrice = entity.getListPrice() != null ? entity.getListPrice() : salePrice;
+
         return ProductDetailResponse.builder()
                 .id(entity.getId())
                 .name(entity.getName())
                 .description(entity.getDescription())
                 .videoURL(entity.getVideoURL())
-                .listPrice(entity.getPrice())
-                .salePrice(resolveSalePrice(entity.getPrice()))
-                .discountPercent(resolveDiscountPercent(entity.getPrice(), resolveSalePrice(entity.getPrice())))
+                .listPrice(listPrice)
+                .salePrice(salePrice)
+                .discountPercent(resolveDiscountPercent(listPrice, salePrice))
                 .brandId(brand.getId())
                 .brandName(brand.getName())
                 .categoryId(category.getId())
                 .categoryName(category.getName())
+                .subCategoryIds(entity.getSubCategoryIds() != null ? entity.getSubCategoryIds() : List.of())
+                .groupKey(entity.getGroupKey())
+                .configName(entity.getConfigName())
+                .configs(toConfigOptions(entity))
                 .stockQuantity(resolveStockQuantity(entity.getId()))
                 .averageRating(resolveAverageRating(entity.getId()))
                 .totalReviews(0)
                 .warrantyMonths(12)
                 .attributes(toDetailAttributeList(entity.getAttributes()))
-                .variants(toDetailVariantList(id, entity.getVariants()))
+                .variants(toDetailVariantList(entity))
                 .images(entity.getImages())
                 .status(entity.getStatus() != null
                         ? ProductDetailResponse.ProductStatus.valueOf(entity.getStatus().name())
@@ -299,22 +315,66 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public ProductSnapshotResponse getSnapshot(String productId) {
         Product entity = repository.findById(productId)
-                .orElseThrow(() -> new RuntimeException("Product not found"));
+                .orElseThrow(() -> new NotFoundException("Product", productId));
+        Product.ProductSku sku = entity.getSkus() != null && !entity.getSkus().isEmpty()
+                ? entity.getSkus().get(0) : null;
+        return toSnapshot(entity, sku);
+    }
 
+    @Override
+    public ProductSnapshotResponse getSkuSnapshot(String skuCode) {
+        Product entity = repository.findFirstBySkusSku(skuCode)
+                .orElseThrow(() -> new NotFoundException("SKU", skuCode));
+        Product.ProductSku sku = entity.getSkus().stream()
+                .filter(s -> skuCode.equals(s.getSku()))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("SKU", skuCode));
+        return toSnapshot(entity, sku);
+    }
+
+    @Override
+    public List<ProductResponse> getConfigs(String productId) {
+        Product entity = repository.findById(productId)
+                .orElseThrow(() -> new NotFoundException("Product", productId));
+        return groupOf(entity).stream().map(this::toResponse).toList();
+    }
+
+    @Override
+    public List<ProductResponse> getConfigsByName(String name) {
+        return repository.findFirstByName(name)
+                .map(p -> groupOf(p).stream().map(this::toResponse).toList())
+                .orElse(List.of());
+    }
+
+    private List<Product> groupOf(Product entity) {
+        if (!StringUtils.hasText(entity.getGroupKey())) {
+            return List.of(entity);
+        }
+        return repository.findByGroupKey(entity.getGroupKey()).stream()
+                .sorted(java.util.Comparator.comparing(
+                        (Product p) -> p.getPrice() != null ? p.getPrice() : BigDecimal.ZERO))
+                .toList();
+    }
+
+    private ProductSnapshotResponse toSnapshot(Product entity, Product.ProductSku sku) {
         Brand brand = brandRepository.findById(entity.getBrandId())
                 .orElseThrow(() -> new BrandNotFoundException(entity.getBrandId()));
-
-        String thumbnail = (entity.getImages() != null && !entity.getImages().isEmpty())
-                ? entity.getImages().get(0) : null;
+        BigDecimal salePrice = sku != null && sku.getPrice() != null ? sku.getPrice() : entity.getPrice();
+        BigDecimal listPrice = sku != null && sku.getListPrice() != null ? sku.getListPrice()
+                : (entity.getListPrice() != null ? entity.getListPrice() : salePrice);
+        String thumbnail = sku != null && StringUtils.hasText(sku.getImage()) ? sku.getImage()
+                : (entity.getImages() != null && !entity.getImages().isEmpty() ? entity.getImages().get(0) : null);
 
         return ProductSnapshotResponse.builder()
                 .productId(entity.getId())
-                .sku(entity.getId()) // SKU = productId for now
+                .sku(sku != null ? sku.getSku() : ProductMapper.buildSku(entity.getId(), null))
                 .name(entity.getName())
+                .configName(entity.getConfigName())
+                .color(sku != null ? sku.getColor() : null)
                 .brandName(brand.getName())
                 .thumbnail(thumbnail)
-                .listPrice(entity.getPrice())
-                .salePrice(entity.getPrice())
+                .listPrice(listPrice)
+                .salePrice(salePrice)
                 .vat(BigDecimal.valueOf(10)) // 10% VAT
                 .warrantyMonths(12)
                 .build();
@@ -323,7 +383,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public void updateStatus(String id, String status) {
         Product entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Product not found"));
+                .orElseThrow(() -> new NotFoundException("Product", id));
         entity.setStatus(Product.ProductStatus.valueOf(status.toUpperCase()));
         repository.save(entity);
     }
@@ -394,16 +454,29 @@ public class ProductServiceImpl implements ProductService {
                 .toList();
     }
 
-    private List<ProductDetailResponse.ProductVariantResponse> toDetailVariantList(String productId, List<Product.ProductVariant> variants) {
-        if (variants == null) return List.of();
-        return variants.stream()
+    private List<ProductDetailResponse.ProductVariantResponse> toDetailVariantList(Product product) {
+        if (product.getSkus() == null) return List.of();
+        BigDecimal basePrice = product.getPrice() != null ? product.getPrice() : BigDecimal.ZERO;
+        return product.getSkus().stream()
                 .map(v -> ProductDetailResponse.ProductVariantResponse.builder()
-                        .sku(v.getName() + "-" + v.getValue())
-                        .name(v.getName())
-                        .value(v.getValue())
+                        .sku(v.getSku())
+                        .color(v.getColor())
+                        .price(v.getPrice())
+                        .listPrice(v.getListPrice())
                         .image(v.getImage())
-                        .additionalPrice(BigDecimal.ZERO)
-                        .stockQuantity(resolveStockQuantity(productId))
+                        .additionalPrice(v.getPrice() != null ? v.getPrice().subtract(basePrice) : BigDecimal.ZERO)
+                        .stockQuantity(resolveStockQuantity(product.getId()))
+                        .build())
+                .toList();
+    }
+
+    private List<ProductDetailResponse.ConfigOption> toConfigOptions(Product product) {
+        return groupOf(product).stream()
+                .map(p -> ProductDetailResponse.ConfigOption.builder()
+                        .productId(p.getId())
+                        .configName(StringUtils.hasText(p.getConfigName()) ? p.getConfigName() : p.getName())
+                        .price(p.getPrice())
+                        .selected(p.getId().equals(product.getId()))
                         .build())
                 .toList();
     }

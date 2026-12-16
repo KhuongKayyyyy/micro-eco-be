@@ -11,6 +11,8 @@ public class ProductSnapshotResponse {
     private String productId;
     private String sku;
     private String name;
+    private String configName;
+    private String color;
     private String brandName;
     private String thumbnail;
     private BigDecimal listPrice;

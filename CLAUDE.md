@@ -28,6 +28,8 @@ All services persist to MongoDB. No root aggregator pom.
 - Mongo URI comes from `${MONGO_URI}` (env var or git-ignored root `local-secrets.properties`), fallback local 27017.
 
 ## Rules
+- **Never write Vietnamese in source code** (comments, Swagger/OpenAPI texts, log/exception messages, identifiers). Use English.
+  Only exception: string literals that must match external data exactly (cellphones page labels, product attribute names stored in Mongo).
 - Never commit or print secrets. Never write the Atlas URI into `application.properties`; never commit `local-secrets.properties`.
 - Keep changes scoped to the service asked; changing `shared` affects all 11 services — rebuild/install it.
 - `.properties` files must use `key=value` syntax (no YAML blocks).

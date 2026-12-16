@@ -18,16 +18,17 @@ public class ProductFilterRequest {
     private String brandId;
     private Boolean available;
 
-    // Attribute search fields (support multi-choice via comma-separated values)
-    private String ram;                  // "Dung lượng RAM"
-    private String chipset;             // "Chipset"
-    private String operatingSystem;     // "Hệ điều hành"
-    private String storage;             // "Bộ nhớ trong"
-    private String specialFeatures;     // "Tính năng đặc biệt"
-    private String cameraFeatures;      // "Tính năng camera"
-    private String refreshRate;         // "Tần số quét"
-    private String screenType;          // "Kiểu màn hình"
-    private String nfc;                 // "Công nghệ NFC"
+    // Attribute search fields (support multi-choice via comma-separated values).
+    // Each one maps to a product attribute name, see ProductServiceImpl#search.
+    private String ram;
+    private String chipset;
+    private String operatingSystem;
+    private String storage;
+    private String specialFeatures;
+    private String cameraFeatures;
+    private String refreshRate;
+    private String screenType;
+    private String nfc;
 
     @Min(value = 0, message = "minPrice must be greater than or equal to 0")
     private Long minPrice;

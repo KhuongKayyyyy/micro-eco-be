@@ -19,6 +19,7 @@ Frontend counterpart: `../micro-eco-ui` (Flutter).
 | Checkout/payment/shipping flow, who calls whom, headers | `04-flows-and-integration.md` |
 | application.properties, docker-compose, how to run | `05-config-and-run.md` |
 | Known bugs, gaps, docs-vs-code drift | `06-known-issues.md` |
+| How cellphones.com.vn is built, what to copy (gateway, JWT, SKU variants, promo, cache) | `07-cellphones-comparison.md` |
 
 ## Lookup route (concept -> identifier -> code)
 1. Find the endpoint/entity in `02` or `03` -> get `service/.../File.java:line`.

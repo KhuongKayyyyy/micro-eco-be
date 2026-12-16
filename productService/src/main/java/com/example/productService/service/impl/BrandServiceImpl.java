@@ -60,12 +60,19 @@ public class BrandServiceImpl implements BrandService {
             throw new ProductCategoryNotFoundException(categoryId);
         }
 
-        List<String> brandIds = mongoTemplate
+        // Brands that actually have products in this (sub)category ...
+        List<String> brandIds = new java.util.ArrayList<>(mongoTemplate
                 .query(Product.class)
                 .distinct("brandId")
-                .matching(Query.query(Criteria.where("categoryId").is(categoryId)))
+                .matching(Query.query(new Criteria().orOperator(
+                        Criteria.where("categoryId").is(categoryId),
+                        Criteria.where("subCategoryIds").is(categoryId))))
                 .as(String.class)
-                .all();
+                .all());
+
+        // ... plus brands explicitly tagged with this category
+        mongoTemplate.find(Query.query(Criteria.where("categoryIds").is(categoryId)), Brand.class)
+                .forEach(b -> { if (!brandIds.contains(b.getId())) brandIds.add(b.getId()); });
 
         return repository.findAllById(brandIds)
                 .stream()
