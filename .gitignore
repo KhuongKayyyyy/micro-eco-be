@@ -1,0 +1,6 @@
+local-secrets.properties
+*.properties.bak
+target/
+.DS_Store
+*.log
+.idea/workspace.xml

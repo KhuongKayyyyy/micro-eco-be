@@ -1,0 +1,37 @@
+# 05 — Config & how to run
+
+## application.properties (per service, `src/main/resources/`) — updated 2026-12-16
+Every service now has (right after `spring.application.name`):
+```
+server.port=<port>
+spring.config.import=optional:file:../local-secrets.properties,optional:file:./local-secrets.properties
+spring.data.mongodb.uri=${MONGO_URI:mongodb://localhost:27017}
+spring.data.mongodb.database=<db>
+```
+plus tracing (`management.zipkin...` -> http://localhost:9411/api/v2/spans, sampling 1.0) and actuator `health,info,metrics`.
+
+| Service | Port | Database | Extra |
+|---|---|---|---|
+| productService | 8080 | micro-eco | `logging.level.org.springframework.web=DEBUG` |
+| cartService | 8081 | micro-eco-cart | `product.service.url=http://localhost:8080` |
+| inventoryService | 8082 | micro-eco-inventory | `spring.data.redis.host=${REDIS_HOST:localhost}`, `port=${REDIS_PORT:6379}` |
+| orderService | 8083 | micro-eco-order | `clients.payment.url=http://localhost:8084`, openfeign CB + resilience4j `paymentService` |
+| paymentService | 8084 | micro-eco-payment | |
+| shippingService | 8085 | micro-eco-shipping | |
+| userService | 8086 | micro-eco-user | |
+| reviewService | 8087 | micro-eco-review | |
+| searchService | 8088 | micro-eco-search | |
+| notificationService | 8089 | micro-eco-notification | |
+| analyticsService | 8090 | micro-eco-analytics | |
+
+## Secrets
+- Mongo Atlas URI lives ONLY in root `local-secrets.properties` (`MONGO_URI=...`), git-ignored.
+- Imported when the working dir is the service folder (`../`) or repo root (`./`). Env var `MONGO_URI` also works and wins.
+- If neither is found -> falls back to local `mongodb://localhost:27017` (docker-compose mongo).
+- `*.properties.bak` (pre-fix backups, still contain the old URI) are git-ignored; delete when no longer needed.
+
+## Run locally
+1. `docker compose up -d` at repo root (mongo 27017, redis 6379, zipkin 9411) — needed for Redis/Zipkin, and Mongo if not using Atlas.
+2. `cd shared && mvn clean install` (all services depend on it).
+3. `cd <service> && mvn spring-boot:run`.
+4. Zipkin UI http://localhost:9411 · health `GET http://localhost:<port>/actuator/health`.
