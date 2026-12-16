@@ -1,13 +1,12 @@
 package com.example.productService.service.impl;
 
-import com.example.productService.dto.product.ProductCreateResponse;
-import com.example.productService.dto.product.ProductFilterRequest;
-import com.example.productService.dto.product.ProductRequest;
-import com.example.productService.dto.product.ProductResponse;
-import com.example.productService.dto.product.ProductSummaryResponse;
+import com.example.productService.dto.internal.ProductSnapshotResponse;
+import com.example.productService.dto.product.*;
 import com.example.productService.dto.brand.BrandResponse;
 import com.example.productService.dto.product_category.ProductCategoryResponse;
+import com.example.productService.entity.Brand;
 import com.example.productService.entity.Product;
+import com.example.productService.entity.ProductCategory;
 import com.example.productService.exceptions.BrandNotFoundException;
 import com.example.productService.exceptions.ProductCategoryNotFoundException;
 import com.example.productService.mapper.BrandMapper;
@@ -33,9 +32,12 @@ import org.springframework.util.StringUtils;
 import org.bson.Document;
 import org.bson.types.Decimal128;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -250,6 +252,162 @@ public class ProductServiceImpl implements ProductService {
         repository.deleteById(id);
     }
 
+    @Override
+    public ProductDetailResponse getDetailById(String id) {
+        Product entity = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Product not found"));
+
+        Brand brand = brandRepository.findById(entity.getBrandId())
+                .orElseThrow(() -> new BrandNotFoundException(entity.getBrandId()));
+
+        ProductCategory category = productCategoryRepository.findById(entity.getCategoryId())
+                .orElseThrow(() -> new ProductCategoryNotFoundException(entity.getCategoryId()));
+
+        return ProductDetailResponse.builder()
+                .id(entity.getId())
+                .name(entity.getName())
+                .description(entity.getDescription())
+                .videoURL(entity.getVideoURL())
+                .listPrice(entity.getPrice())
+                .salePrice(resolveSalePrice(entity.getPrice()))
+                .discountPercent(resolveDiscountPercent(entity.getPrice(), resolveSalePrice(entity.getPrice())))
+                .brandId(brand.getId())
+                .brandName(brand.getName())
+                .categoryId(category.getId())
+                .categoryName(category.getName())
+                .stockQuantity(resolveStockQuantity(entity.getId()))
+                .averageRating(resolveAverageRating(entity.getId()))
+                .totalReviews(0)
+                .warrantyMonths(12)
+                .attributes(toDetailAttributeList(entity.getAttributes()))
+                .variants(toDetailVariantList(id, entity.getVariants()))
+                .images(entity.getImages())
+                .status(entity.getStatus() != null
+                        ? ProductDetailResponse.ProductStatus.valueOf(entity.getStatus().name())
+                        : ProductDetailResponse.ProductStatus.ACTIVE)
+                .build();
+    }
+
+    @Override
+    public List<ProductSummaryResponse> getByIds(List<String> ids) {
+        return repository.findAllById(ids)
+                .stream()
+                .map(ProductMapper::toSummaryResponse)
+                .toList();
+    }
+
+    @Override
+    public ProductSnapshotResponse getSnapshot(String productId) {
+        Product entity = repository.findById(productId)
+                .orElseThrow(() -> new RuntimeException("Product not found"));
+
+        Brand brand = brandRepository.findById(entity.getBrandId())
+                .orElseThrow(() -> new BrandNotFoundException(entity.getBrandId()));
+
+        String thumbnail = (entity.getImages() != null && !entity.getImages().isEmpty())
+                ? entity.getImages().get(0) : null;
+
+        return ProductSnapshotResponse.builder()
+                .productId(entity.getId())
+                .sku(entity.getId()) // SKU = productId for now
+                .name(entity.getName())
+                .brandName(brand.getName())
+                .thumbnail(thumbnail)
+                .listPrice(entity.getPrice())
+                .salePrice(entity.getPrice())
+                .vat(BigDecimal.valueOf(10)) // 10% VAT
+                .warrantyMonths(12)
+                .build();
+    }
+
+    @Override
+    public void updateStatus(String id, String status) {
+        Product entity = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Product not found"));
+        entity.setStatus(Product.ProductStatus.valueOf(status.toUpperCase()));
+        repository.save(entity);
+    }
+
+    @Override
+    public SearchSuggestResponse suggest(String keyword) {
+        if (!StringUtils.hasText(keyword)) {
+            return SearchSuggestResponse.builder().suggestions(List.of()).build();
+        }
+
+        Query query = new Query();
+        query.addCriteria(Criteria.where("name").regex(".*" + Pattern.quote(keyword) + ".*", "i"));
+        query.limit(10);
+
+        List<SearchSuggestResponse.SuggestItem> items = mongoTemplate.find(query, Product.class)
+                .stream()
+                .map(p -> SearchSuggestResponse.SuggestItem.builder()
+                        .type("PRODUCT")
+                        .id(p.getId())
+                        .text(p.getName())
+                        .thumbnail(p.getImages() != null && !p.getImages().isEmpty() ? p.getImages().get(0) : null)
+                        .build())
+                .toList();
+
+        return SearchSuggestResponse.builder().suggestions(items).build();
+    }
+
+    @Override
+    public ProductCompareResponse compare(List<String> productIds) {
+        List<ProductCompareResponse.ProductCompareItem> items = repository.findAllById(productIds)
+                .stream()
+                .map(p -> {
+                    String brandName = brandRepository.findById(p.getBrandId())
+                            .map(Brand::getName).orElse("Unknown");
+                    String categoryName = productCategoryRepository.findById(p.getCategoryId())
+                            .map(ProductCategory::getName).orElse("Unknown");
+
+                    return ProductCompareResponse.ProductCompareItem.builder()
+                            .id(p.getId())
+                            .name(p.getName())
+                            .brandName(brandName)
+                            .categoryName(categoryName)
+                            .price(p.getPrice())
+                            .thumbnail(p.getImages() != null && !p.getImages().isEmpty() ? p.getImages().get(0) : null)
+                            .averageRating(resolveAverageRating(p.getId()))
+                            .attributes(p.getAttributes() != null ? p.getAttributes().stream()
+                                    .map(a -> ProductCompareResponse.AttributeItem.builder()
+                                            .group(a.getGroup())
+                                            .name(a.getName())
+                                            .value(a.getValue())
+                                            .build())
+                                    .toList() : List.of())
+                            .build();
+                })
+                .toList();
+
+        return ProductCompareResponse.builder().products(items).build();
+    }
+
+    private List<ProductDetailResponse.ProductAttributeResponse> toDetailAttributeList(List<Product.ProductAttribute> attributes) {
+        if (attributes == null) return List.of();
+        return attributes.stream()
+                .map(a -> ProductDetailResponse.ProductAttributeResponse.builder()
+                        .group(a.getGroup())
+                        .name(a.getName())
+                        .value(a.getValue())
+                        .build())
+                .toList();
+    }
+
+    private List<ProductDetailResponse.ProductVariantResponse> toDetailVariantList(String productId, List<Product.ProductVariant> variants) {
+        if (variants == null) return List.of();
+        return variants.stream()
+                .map(v -> ProductDetailResponse.ProductVariantResponse.builder()
+                        .sku(v.getName() + "-" + v.getValue())
+                        .name(v.getName())
+                        .value(v.getValue())
+                        .image(v.getImage())
+                        .additionalPrice(BigDecimal.ZERO)
+                        .stockQuantity(resolveStockQuantity(productId))
+                        .build())
+                .toList();
+    }
+
     private void validateReferences(ProductRequest request) {
         if (!brandRepository.existsById(request.getBrandId())) {
             throw new BrandNotFoundException(request.getBrandId());
@@ -271,5 +429,23 @@ public class ProductServiceImpl implements ProductService {
 
         return ProductMapper.toResponse(entity, brand, category);
     }
-}
 
+    private BigDecimal resolveSalePrice(BigDecimal listPrice) {
+        return listPrice != null ? listPrice : BigDecimal.ZERO;
+    }
+
+    private BigDecimal resolveDiscountPercent(BigDecimal listPrice, BigDecimal salePrice) {
+        if (listPrice == null || listPrice.signum() == 0) {
+            return BigDecimal.ZERO;
+        }
+        return listPrice.subtract(salePrice).multiply(BigDecimal.valueOf(100)).divide(listPrice, 2, RoundingMode.HALF_UP);
+    }
+
+    private Integer resolveStockQuantity(String productId) {
+        return 100;
+    }
+
+    private Double resolveAverageRating(String productId) {
+        return 4.5;
+    }
+}

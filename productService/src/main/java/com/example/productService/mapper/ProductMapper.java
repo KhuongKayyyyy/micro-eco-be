@@ -22,6 +22,7 @@ public class ProductMapper {
                 .attributes(toAttributeEntityList(request.getAttributes()))
                 .variants(toVariantEntityList(request.getVariants()))
                 .images(request.getImages())
+                .status(Product.ProductStatus.ACTIVE)
                 .build();
     }
 
@@ -80,7 +81,7 @@ public class ProductMapper {
             List<ProductRequest.ProductAttributeRequest> attributes
     ) {
         if (attributes == null) {
-            return null;
+            return List.of();
         }
 
         return attributes.stream()
@@ -95,7 +96,7 @@ public class ProductMapper {
             List<Product.ProductAttribute> attributes
     ) {
         if (attributes == null) {
-            return null;
+            return List.of();
         }
 
         return attributes.stream()
@@ -110,7 +111,7 @@ public class ProductMapper {
             List<Product.ProductAttribute> attributes
     ) {
         if (attributes == null) {
-            return null;
+            return List.of();
         }
 
         return attributes.stream()
@@ -125,7 +126,7 @@ public class ProductMapper {
             List<ProductRequest.ProductVariantRequest> variants
     ) {
         if (variants == null) {
-            return null;
+            return List.of();
         }
 
         return variants.stream()
@@ -141,7 +142,7 @@ public class ProductMapper {
             List<Product.ProductVariant> variants
     ) {
         if (variants == null) {
-            return null;
+            return List.of();
         }
 
         return variants.stream()
@@ -157,7 +158,7 @@ public class ProductMapper {
             List<Product.ProductVariant> variants
     ) {
         if (variants == null) {
-            return null;
+            return List.of();
         }
 
         return variants.stream()
@@ -174,7 +175,6 @@ public class ProductMapper {
             return null;
         }
 
-        return images.getFirst();
+        return images.get(0);
     }
 }
-

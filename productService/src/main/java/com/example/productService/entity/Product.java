@@ -37,6 +37,7 @@ public class Product {
     private List<ProductAttribute> attributes;
     private List<ProductVariant> variants;
     private List<String> images;
+    private ProductStatus status;
 
     @Getter
     @Setter
@@ -59,6 +60,10 @@ public class Product {
         private String name;
         private BigDecimal price;
         private String image;
+    }
+
+    public enum ProductStatus {
+        ACTIVE, INACTIVE, DISCONTINUED
     }
 
 }

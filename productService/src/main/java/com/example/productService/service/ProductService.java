@@ -1,10 +1,7 @@
 package com.example.productService.service;
 
-import com.example.productService.dto.product.ProductRequest;
-import com.example.productService.dto.product.ProductCreateResponse;
-import com.example.productService.dto.product.ProductFilterRequest;
-import com.example.productService.dto.product.ProductResponse;
-import com.example.productService.dto.product.ProductSummaryResponse;
+import com.example.productService.dto.internal.ProductSnapshotResponse;
+import com.example.productService.dto.product.*;
 import org.springframework.data.domain.Page;
 
 import java.util.List;
@@ -24,6 +21,17 @@ public interface ProductService {
 
     void delete(String id);
 
+    // New endpoints for e-commerce completeness
+    ProductDetailResponse getDetailById(String id);
 
+    List<ProductSummaryResponse> getByIds(List<String> ids);
+
+    ProductSnapshotResponse getSnapshot(String productId);
+
+    void updateStatus(String id, String status);
+
+    SearchSuggestResponse suggest(String keyword);
+
+    ProductCompareResponse compare(List<String> productIds);
 }
 

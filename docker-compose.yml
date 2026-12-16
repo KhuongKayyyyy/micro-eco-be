@@ -1,0 +1,28 @@
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: micro-eco-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  zipkin:
+    image: openzipkin/zipkin:latest
+    container_name: micro-eco-zipkin
+    ports:
+      - "9411:9411"
+
+  redis:
+    image: redis:7-alpine
+    container_name: micro-eco-redis
+    ports:
+      - "6379:6379"
+
+volumes:
+  mongo-data:
