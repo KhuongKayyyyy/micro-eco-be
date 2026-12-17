@@ -26,9 +26,27 @@ def resolve_mongo_uri(cli_uri=None):
     return "mongodb://localhost:27017"
 
 
+def _add_public_dns_fallback():
+    """mongodb+srv needs an SRV lookup; some routers' DNS time out on it. Try the system resolvers first,
+    then public ones (Google, Cloudflare)."""
+    try:
+        import dns.resolver
+        resolver = dns.resolver.Resolver(configure=True)
+        for ns in ("8.8.8.8", "1.1.1.1"):
+            if ns not in resolver.nameservers:
+                resolver.nameservers.append(ns)
+        resolver.lifetime = 30
+        resolver.timeout = 5
+        dns.resolver.default_resolver = resolver
+    except Exception as e:
+        print(f"[mongo] DNS fallback not configured: {e}")
+
+
 def get_db(cli_uri=None):
     from pymongo import MongoClient
     uri = resolve_mongo_uri(cli_uri)
+    if uri.startswith("mongodb+srv://"):
+        _add_public_dns_fallback()
     host = "Atlas" if "mongodb.net" in uri else uri
     print(f"[mongo] connecting to {host} / {DB_NAME}")
     return MongoClient(uri, serverSelectionTimeoutMS=20000)[DB_NAME]

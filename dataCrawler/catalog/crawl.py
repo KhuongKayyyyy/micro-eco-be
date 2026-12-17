@@ -27,9 +27,19 @@ DETAIL_WAIT = 4
 SHOW_MORE_WAIT = 2
 MAX_SCROLL_ROUNDS = 40
 SAVE_EVERY = 10
+DETAIL_RETRIES = 3
+RETRY_BACKOFF = 5
 IGNORED_VIDEO = {"https://www.youtube.com/@CellphoneSOfficial"}
 BANNER_HINT = "/banner_items/"
 BASE = "https://cellphones.com.vn"
+
+
+def restart_driver(driver, headless):
+    try:
+        driver.quit()
+    except Exception:
+        pass
+    return make_driver(headless)
 
 
 def make_driver(headless):
@@ -39,12 +49,14 @@ def make_driver(headless):
     opts.add_argument("--window-size=1400,1000")
     opts.add_argument("--lang=vi-VN")
     try:
-        return webdriver.Chrome(options=opts)          # Selenium Manager (selenium >= 4.6)
+        driver = webdriver.Chrome(options=opts)          # Selenium Manager (selenium >= 4.6)
     except Exception as first:
         print(f"[driver] Selenium Manager failed ({first}); trying webdriver_manager")
         from selenium.webdriver.chrome.service import Service
         from webdriver_manager.chrome import ChromeDriverManager
-        return webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=opts)
+        driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=opts)
+    driver.set_page_load_timeout(60)
+    return driver
 
 
 def text_of(el, css):
@@ -330,10 +342,19 @@ def crawl_category(key, args):
         todo = [p for p in products.values() if "attributes" not in p]
         print(f"[{key}] detail pages to crawl: {len(todo)}")
         for i, p in enumerate(todo, 1):
-            try:
-                p.update(crawl_detail(driver, p["link"]))
-            except Exception as e:
-                log["failed"].append({"stage": "detail", "url": p["link"], "reason": str(e)})
+            err = None
+            for attempt in range(DETAIL_RETRIES):
+                try:
+                    p.update(crawl_detail(driver, p["link"]))
+                    err = None
+                    break
+                except Exception as e:
+                    err = e
+                    if "timed out" in str(e).lower() or "invalid session" in str(e).lower():
+                        driver = restart_driver(driver, args.headless)     # hung browser: start a fresh one
+                    time.sleep(RETRY_BACKOFF * (attempt + 1))              # transient DNS/network errors
+            if err is not None:
+                log["failed"].append({"stage": "detail", "url": p["link"], "reason": str(err)[:300]})
             if i % SAVE_EVERY == 0:
                 save(out, products, log)
                 print(f"[{key}] detail {i}/{len(todo)}")

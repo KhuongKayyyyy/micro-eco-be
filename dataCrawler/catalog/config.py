@@ -21,12 +21,13 @@ CATEGORIES = {
                 ("tecno", "Tecno"), ("honor", "Honor"), ("nubia", "Nubia"), ("sony", "Sony"), ("nokia", "Nokia"),
                 ("infinix", "Infinix"), ("nothing-phone", "Nothing"), ("masstel", "Masstel"), ("realme", "Realme"),
                 ("huawei", "Huawei"), ("meizu", "Meizu"), ("vivo", "Vivo"), ("oneplus", "OnePlus"), ("asus", "Asus"),
-                ("itel", "Itel"), ("tcl", "TCL"), ("benco", "Benco")]],
+                ("itel", "Itel"), ("tcl", "TCL")]],
             *[{"url": f"{B}/mobile/{slug}.html", "sub": sub, "limit": 100} for slug, sub in [
                 ("ai", "AI Phone"), ("dien-thoai-gaming", "Gaming Phone"), ("dien-thoai-pin-trau", "Long-lasting battery Phone"),
-                ("dien-thoai-chup-anh-quay-phim", "Camera Phone"), ("dien-thoai-pho-thong", "Basics Phone"),
-                # not linked from the menu (2026-12-17); kept in case they exist
-                ("dien-thoai-5g", "5G Phone"), ("dien-thoai-gap", "Foldable Phone")]],
+                ("dien-thoai-chup-anh-quay-phim", "Camera Phone"), ("dien-thoai-pho-thong", "Basics Phone")]],
+            # filter pages linked from the mobile page (mobile/dien-thoai-5g.html and -gap.html do not exist)
+            {"url": f"{B}/bo-loc/dien-thoai-5g", "sub": "5G Phone", "limit": 100},
+            {"url": f"{B}/bo-loc/dien-thoai-man-hinh-gap-moi-nhat", "sub": "Foldable Phone", "limit": 100},
             {"url": f"{B}/mobile/samsung/galaxy-z/z8-series.html", "sub": "Foldable Phone"},
             {"url": f"{B}/mobile/apple/iphone-duo.html", "sub": "Foldable Phone"},
         ],
