@@ -16,16 +16,17 @@ All services persist to MongoDB. No root aggregator pom.
   (product/cart/inventory use a `dto/` package).
 - Lombok `@Builder/@Data`; IDs = `UUID.randomUUID().toString()`; repositories extend `MongoRepository`.
 - Paths: public `/api/v1/...`, admin `/api/v1/admin/...`, service-to-service `/internal/v1/...`.
-- User identity comes from header `X-User-Id` (no auth enforcement yet). Sensitive writes need `Idempotency-Key`.
+- User identity comes from header `X-User-Id`, set by the api-gateway (port 8000) from a validated JWT; services trust it and do not validate tokens. Sensitive writes need `Idempotency-Key`.
 - Errors: throw `com.example.shared.exception.*` (NotFound/Validation/Conflict/...), not `ResponseStatusException`;
   `GlobalExceptionHandler` wraps them in `ApiResponse.error(ApiError)`. `CorrelationIdFilter` puts `correlationId` in MDC.
-- Inter-service HTTP: OpenFeign + Resilience4j (pattern: `orderService/client/PaymentClient` + fallback).
+- Inter-service HTTP: OpenFeign + Resilience4j (pattern: `orderService/client/PaymentClient` + fallback); URLs in `clients.<name>.url`.
+- Swagger: annotate every controller (`@Tag`, `@Operation`, `@Parameter`, `@ApiResponse`, `@SecurityRequirement(name = "bearerAuth")` for signed-in endpoints; internal controllers tagged `Internal - ...`). Aggregated UI: http://localhost:8000/swagger-ui.html.
 
 ## Build & run
 - `docker compose up -d` (mongo 27017, redis 6379, zipkin 9411).
 - `cd shared && mvn clean install` first, then `cd <service> && mvn spring-boot:run` / `mvn test`.
-- Ports: product 8080, cart 8081, inventory 8082, order 8083, payment 8084, shipping 8085, user 8086, review 8087, search 8088, notification 8089, analytics 8090.
-- Mongo URI comes from `${MONGO_URI}` (env var or git-ignored root `local-secrets.properties`), fallback local 27017.
+- Ports: api-gateway 8000, product 8080, cart 8081, inventory 8082, order 8083, payment 8084, shipping 8085, user 8086, review 8087, search 8088, notification 8089, analytics 8090. Call the API through the gateway (`http://localhost:8000`); `/internal/**` is blocked there.
+- Mongo URI comes from `${MONGO_URI}` and the JWT secret from `${JWT_SECRET}` (required, no default; used by userService and api-gateway). Both live in env vars or the git-ignored root `local-secrets.properties`; Mongo falls back to local 27017. Redis is optional (gateway rate limiter fails open).
 
 ## Rules
 - **Never write Vietnamese in source code** (comments, Swagger/OpenAPI texts, log/exception messages, identifiers). Use English.

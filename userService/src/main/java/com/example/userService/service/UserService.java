@@ -11,6 +11,7 @@ import com.example.userService.entity.UserStatus;
 import com.example.userService.repository.RefreshTokenRepository;
 import com.example.userService.repository.UserRepository;
 import io.jsonwebtoken.Claims;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -418,16 +419,22 @@ public class UserService {
     @Data
     @Builder
     public static class TokenResponse {
+        @Schema(description = "JWT access token, valid for 15 minutes")
         private String accessToken;
+        @Schema(description = "Refresh token, valid for 7 days; rotated on every refresh")
         private String refreshToken;
+        @Schema(description = "Access token lifetime in seconds")
         private Long expiresIn;
     }
 
     @Data
     @Builder
     public static class GuestTokenResponse {
+        @Schema(description = "Generated guest identity id")
         private String guestId;
+        @Schema(description = "JWT with role GUEST, valid for 30 days")
         private String accessToken;
+        @Schema(description = "Guest token lifetime in seconds")
         private Long expiresIn;
     }
 
@@ -437,9 +444,13 @@ public class UserService {
         private String userId;
         private String email;
         private String fullName;
+        @Schema(description = "User role: USER or ADMIN")
         private String role;
+        @Schema(description = "JWT access token, valid for 15 minutes")
         private String accessToken;
+        @Schema(description = "Refresh token, valid for 7 days; rotated on every refresh")
         private String refreshToken;
+        @Schema(description = "Access token lifetime in seconds")
         private Long expiresIn;
     }
 

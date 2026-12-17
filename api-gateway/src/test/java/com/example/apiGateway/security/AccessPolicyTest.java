@@ -10,6 +10,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AccessPolicyTest {
 
     @Test
+    void swaggerPathsArePublicForReadsOnly() {
+        assertEquals(Access.PUBLIC, AccessPolicy.resolve("GET", "/swagger-ui.html"));
+        assertEquals(Access.PUBLIC, AccessPolicy.resolve("GET", "/swagger-ui/index.html"));
+        assertEquals(Access.PUBLIC, AccessPolicy.resolve("GET", "/webjars/swagger-ui/index.css"));
+        assertEquals(Access.PUBLIC, AccessPolicy.resolve("GET", "/v3/api-docs/user"));
+        assertEquals(Access.PUBLIC, AccessPolicy.resolve("GET", "/v3/api-docs/swagger-config"));
+        assertEquals(Access.USER, AccessPolicy.resolve("POST", "/v3/api-docs/user"));
+        assertTrue(AccessPolicy.isInternal("/internal/v1/inventory/skus/batch"));
+    }
+
+    @Test
     void catalogReadsArePublicButWritesNeedAdmin() {
         assertEquals(Access.PUBLIC, AccessPolicy.resolve("GET", "/api/v1/products/123/detail"));
         assertEquals(Access.PUBLIC, AccessPolicy.resolve("GET", "/api/v1/products/123/reviews"));

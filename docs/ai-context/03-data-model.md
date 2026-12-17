@@ -1,8 +1,3 @@
-> Update: new collection `refresh_tokens` (userService; `RefreshTokenRecord`: id=jti, userId, revoked, expiresAt with TTL index).
-> `User.role` (USER default, ADMIN set manually in Mongo). `OrderRecord.reservationId` (inventory reservation). Order items store
-> sku/productName/unitPrice from the productService snapshot (never from the client). Cart items store price/name/thumbnail/sku from the snapshot.
-> Passwords are BCrypt hashes (legacy plain passwords are re-hashed on next login).
-
 # 03 — Data model (Mongo collections & enums)
 
 > SKU model (2026-12-16, `dataCrawler/catalog/migrate_skus.py` applied on Atlas + local):
@@ -15,10 +10,10 @@
 > - `micro-eco-inventory.inventory`: one row per SKU (seeded 50 units each with `--seed-stock 50`).
 > - After importing new crawl data run `python migrate_skus.py --seed-stock 50` (Atlas) and again with `--uri mongodb://localhost:27017`.
 
-> Updated 2026-12-16 (catalog restructure, `dataCrawler/catalog/migrate_structure.py` applied on Atlas + local):
+> Catalog structure (`dataCrawler/catalog/migrate_structure.py` applied on Atlas + local):
 > - Root categories (parentId null): Phone `…cb61f`, Tablet `…cb627`, Laptop `…cb62e`, Sound `…cb635`, Camera `…cb641`,
 >   Smartwatch `…cb63a`, Accessory `…cb651`. All 37 sub-categories now point to these roots.
-> - `product`: + `listPrice` (giá gạch, nullable), `link` (unique sparse index, crawler upsert key),
+> - `product`: + `listPrice` (original price before discount, nullable), `link` (unique sparse index, crawler upsert key),
 >   `subCategoryIds[]` (collections, many-to-many; search `categoryId` filter matches root OR sub).
 >   `variants[]` = `{sku, type CONFIG|COLOR, name, price:int, listPrice, image, link}`. Prices stored as int (VND).
 > - `brand`: + `categoryIds[]` (roots the brand sells in); `/brand/by-category/{id}` = brands with products there ∪ tagged brands.
@@ -29,14 +24,15 @@
 |---|---|---|---|
 | product | Product | `product` | inner `ProductAttribute`, `ProductVariant`, enum `ProductStatus`; compound indexes `category_brand_idx`, `attributes_idx` |
 | product | Brand / ProductCategory / Article | `brand` / `product_category` / `article` | category has parent (tree) |
-| cart | Cart (+ inner CartItem) | `cart` | user cart or guest cart (cartToken); has lock flag for checkout |
+| cart | Cart (+ inner CartItem) | `cart` | user cart or guest cart (cartToken); has lock flag for checkout; items store price/name/thumbnail/sku copied from the productService snapshot (never from the client) |
 | inventory | Inventory | `inventory` | per SKU stock |
 | inventory | InventoryReservation | `inventory_reservation` | `ReservationStatus`: PENDING, CONFIRMED, RELEASED, EXPIRED |
-| order | OrderRecord (+ OrderItemRecord, OrderTimelineEvent embedded) | `orders` | unique lookup `findByIdempotencyKey` |
+| order | OrderRecord (+ OrderItemRecord, OrderTimelineEvent embedded) | `orders` | unique lookup `findByIdempotencyKey`; `reservationId` = inventory reservation held for the order; items store sku/productName/unitPrice from the productService snapshot |
 | payment | PaymentIntentRecord | `paymentIntents` | single `idempotencyKey` |
 | payment | PaymentRecord | `payments` | `idempotencyKeys` list, `gatewayReference`, `transactionId` |
 | shipping | ShipmentRecord (+ ShipmentEvent embedded) | `shipments` | trackingCode `TRK-<uuid>` |
-| user | User (+ Address embedded) | `users` | |
+| user | User (+ Address embedded) | `users` | `role` USER (default) / ADMIN (set manually in Mongo); `password` is a BCrypt hash (legacy plain passwords are re-hashed on next login) |
+| user | RefreshTokenRecord | `refresh_tokens` | id = jti, userId, revoked, expiresAt (TTL index); rotated on refresh, revoked on logout |
 | review | ReviewRecord | `reviews` | |
 | search | SearchDocument / KeywordHit | `search_documents` / `keyword_hits` | |
 | notification | NotificationMessage / NotificationTemplate | `notification_messages` / `notification_templates` | |

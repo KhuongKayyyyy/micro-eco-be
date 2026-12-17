@@ -20,6 +20,12 @@ public final class AccessPolicy {
     private AccessPolicy() {
     }
 
+    /** Swagger UI, its static assets and the proxied per-service OpenAPI documents. */
+    public static boolean isDocs(String path) {
+        return path.equals("/swagger-ui.html") || matches(path, "/swagger-ui")
+                || matches(path, "/webjars") || matches(path, "/v3/api-docs");
+    }
+
     public static boolean isInternal(String path) {
         return path.equals("/internal") || path.startsWith("/internal/");
     }
@@ -36,6 +42,9 @@ public final class AccessPolicy {
 
     public static Access resolve(String method, String path) {
         if ("OPTIONS".equalsIgnoreCase(method)) {
+            return Access.PUBLIC;
+        }
+        if (isDocs(path) && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))) {
             return Access.PUBLIC;
         }
         if (matches(path, "/api/v1/auth")) {

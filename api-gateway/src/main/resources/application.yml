@@ -30,6 +30,84 @@ spring:
                 redis-rate-limiter.burstCapacity: ${gateway.rate-limit.burst-capacity:40}
                 redis-rate-limiter.requestedTokens: 1
           routes:
+            # Aggregated OpenAPI docs: one route per service, proxying its /v3/api-docs.
+            - id: docs-product
+              uri: ${gateway.upstreams.product}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/product
+              filters:
+                - RewritePath=/v3/api-docs/product, /v3/api-docs
+            - id: docs-cart
+              uri: ${gateway.upstreams.cart}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/cart
+              filters:
+                - RewritePath=/v3/api-docs/cart, /v3/api-docs
+            - id: docs-inventory
+              uri: ${gateway.upstreams.inventory}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/inventory
+              filters:
+                - RewritePath=/v3/api-docs/inventory, /v3/api-docs
+            - id: docs-order
+              uri: ${gateway.upstreams.order}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/order
+              filters:
+                - RewritePath=/v3/api-docs/order, /v3/api-docs
+            - id: docs-payment
+              uri: ${gateway.upstreams.payment}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/payment
+              filters:
+                - RewritePath=/v3/api-docs/payment, /v3/api-docs
+            - id: docs-shipping
+              uri: ${gateway.upstreams.shipping}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/shipping
+              filters:
+                - RewritePath=/v3/api-docs/shipping, /v3/api-docs
+            - id: docs-user
+              uri: ${gateway.upstreams.user}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/user
+              filters:
+                - RewritePath=/v3/api-docs/user, /v3/api-docs
+            - id: docs-review
+              uri: ${gateway.upstreams.review}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/review
+              filters:
+                - RewritePath=/v3/api-docs/review, /v3/api-docs
+            - id: docs-search
+              uri: ${gateway.upstreams.search}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/search
+              filters:
+                - RewritePath=/v3/api-docs/search, /v3/api-docs
+            - id: docs-notification
+              uri: ${gateway.upstreams.notification}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/notification
+              filters:
+                - RewritePath=/v3/api-docs/notification, /v3/api-docs
+            - id: docs-analytics
+              uri: ${gateway.upstreams.analytics}
+              order: 0
+              predicates:
+                - Path=/v3/api-docs/analytics
+              filters:
+                - RewritePath=/v3/api-docs/analytics, /v3/api-docs
             # Review list lives under /products, so it must be matched before the product route.
             - id: review-service
               uri: ${gateway.upstreams.review}
@@ -111,6 +189,35 @@ gateway:
 # JWT (HS256). Must be the same secret as userService. Required: set JWT_SECRET (env var or local-secrets.properties).
 jwt:
   secret: ${JWT_SECRET}
+
+# Aggregated Swagger UI at http://localhost:8000/swagger-ui.html
+springdoc:
+  swagger-ui:
+    urls:
+        - name: product
+          url: /v3/api-docs/product
+        - name: cart
+          url: /v3/api-docs/cart
+        - name: inventory
+          url: /v3/api-docs/inventory
+        - name: order
+          url: /v3/api-docs/order
+        - name: payment
+          url: /v3/api-docs/payment
+        - name: shipping
+          url: /v3/api-docs/shipping
+        - name: user
+          url: /v3/api-docs/user
+        - name: review
+          url: /v3/api-docs/review
+        - name: search
+          url: /v3/api-docs/search
+        - name: notification
+          url: /v3/api-docs/notification
+        - name: analytics
+          url: /v3/api-docs/analytics
+    urls-primary-name: product
+    persist-authorization: true
 
 management:
   endpoints:
