@@ -1,5 +1,10 @@
 package com.example.productService.service.impl;
 
+import com.example.productService.client.InventoryClient;
+import com.example.productService.client.ReviewClient;
+import com.example.productService.client.dto.RatingSummary;
+import com.example.productService.client.dto.StockBatchRequest;
+import com.example.productService.client.dto.StockBatchResponse;
 import com.example.productService.dto.internal.ProductSnapshotResponse;
 import com.example.productService.dto.product.*;
 import com.example.productService.dto.brand.BrandResponse;
@@ -36,7 +41,9 @@ import org.bson.types.Decimal128;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -50,6 +57,8 @@ public class ProductServiceImpl implements ProductService {
     private final BrandRepository brandRepository;
     private final ProductCategoryRepository productCategoryRepository;
     private final MongoTemplate mongoTemplate;
+    private final InventoryClient inventoryClient;
+    private final ReviewClient reviewClient;
 
     @Override
     public ProductCreateResponse create(ProductRequest request) {
@@ -275,6 +284,11 @@ public class ProductServiceImpl implements ProductService {
         BigDecimal salePrice = resolveSalePrice(entity.getPrice());
         BigDecimal listPrice = entity.getListPrice() != null ? entity.getListPrice() : salePrice;
 
+        Map<String, Integer> stockBySku = fetchStockBySku(entity);
+        Integer totalStock = stockBySku == null ? null
+                : stockBySku.values().stream().mapToInt(q -> q != null ? q : 0).sum();
+        RatingSummary rating = fetchRating(entity.getId());
+
         return ProductDetailResponse.builder()
                 .id(entity.getId())
                 .name(entity.getName())
@@ -291,12 +305,12 @@ public class ProductServiceImpl implements ProductService {
                 .groupKey(entity.getGroupKey())
                 .configName(entity.getConfigName())
                 .configs(toConfigOptions(entity))
-                .stockQuantity(resolveStockQuantity(entity.getId()))
-                .averageRating(resolveAverageRating(entity.getId()))
-                .totalReviews(0)
+                .stockQuantity(totalStock)
+                .averageRating(rating != null ? rating.getAverageRating() : null)
+                .totalReviews(rating != null && rating.getTotalReviews() != null ? rating.getTotalReviews() : 0)
                 .warrantyMonths(12)
                 .attributes(toDetailAttributeList(entity.getAttributes()))
-                .variants(toDetailVariantList(entity))
+                .variants(toDetailVariantList(entity, stockBySku))
                 .images(entity.getImages())
                 .status(entity.getStatus() != null
                         ? ProductDetailResponse.ProductStatus.valueOf(entity.getStatus().name())
@@ -454,7 +468,7 @@ public class ProductServiceImpl implements ProductService {
                 .toList();
     }
 
-    private List<ProductDetailResponse.ProductVariantResponse> toDetailVariantList(Product product) {
+    private List<ProductDetailResponse.ProductVariantResponse> toDetailVariantList(Product product, Map<String, Integer> stockBySku) {
         if (product.getSkus() == null) return List.of();
         BigDecimal basePrice = product.getPrice() != null ? product.getPrice() : BigDecimal.ZERO;
         return product.getSkus().stream()
@@ -465,7 +479,7 @@ public class ProductServiceImpl implements ProductService {
                         .listPrice(v.getListPrice())
                         .image(v.getImage())
                         .additionalPrice(v.getPrice() != null ? v.getPrice().subtract(basePrice) : BigDecimal.ZERO)
-                        .stockQuantity(resolveStockQuantity(product.getId()))
+                        .stockQuantity(stockBySku == null ? null : stockBySku.getOrDefault(v.getSku(), 0))
                         .build())
                 .toList();
     }
@@ -514,11 +528,28 @@ public class ProductServiceImpl implements ProductService {
         return listPrice.subtract(salePrice).multiply(BigDecimal.valueOf(100)).divide(listPrice, 2, RoundingMode.HALF_UP);
     }
 
-    private Integer resolveStockQuantity(String productId) {
-        return 100;
+    private Map<String, Integer> fetchStockBySku(Product product) {
+        if (product.getSkus() == null || product.getSkus().isEmpty()) {
+            return Map.of();
+        }
+        List<String> skus = product.getSkus().stream().map(Product.ProductSku::getSku).toList();
+        StockBatchResponse response = inventoryClient.getStockBatch(new StockBatchRequest(skus));
+        if (response == null) {
+            return null;
+        }
+        Map<String, Integer> stock = new HashMap<>();
+        if (response.getItems() != null) {
+            response.getItems().forEach(i -> stock.put(i.getSku(), i.getAvailableQuantity()));
+        }
+        return stock;
+    }
+
+    private RatingSummary fetchRating(String productId) {
+        return reviewClient.getRatingSummary(productId);
     }
 
     private Double resolveAverageRating(String productId) {
-        return 4.5;
+        RatingSummary summary = fetchRating(productId);
+        return summary != null ? summary.getAverageRating() : null;
     }
 }

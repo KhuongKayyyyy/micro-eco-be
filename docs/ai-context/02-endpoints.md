@@ -1,3 +1,21 @@
+> Update: new endpoints `POST /internal/v1/inventory/skus/batch` (body `{skus:[..]}` -> `{items:[{sku, availableQuantity}]}`)
+> and `POST /api/v1/auth/guest-token` (-> `{guestId, accessToken, expiresIn}`). `POST /api/v1/orders/checkout` now ignores
+> client `unitPrice`/`productName` (deprecated, optional); prices come from productService SKU snapshots.
+> Auth responses now include `role` and `expiresIn`.
+>
+> ### Gateway (port 8000) access rules
+> | Path | Access |
+> |---|---|
+> | `/internal/**` | always 404 |
+> | GET catalog: `/api/v1/products/**`, `/api/v1/brands/**`, `/brand/**`, `/product-categories/**`, `/articles/**`, `/api/v1/search/**`, review lists | public |
+> | `/api/v1/auth/**` (register, login, refresh-token, guest-token) | public |
+> | `/api/v1/cart/**`, `/api/v1/guest-cart/**` | USER or GUEST |
+> | `/api/v1/admin/**`, non-GET catalog writes | ADMIN |
+> | everything else | USER |
+>
+> Gateway strips client `X-User-Id`/`X-User-Role` and sets them from the JWT. Routes: product 8080, cart 8081, inventory 8082, order 8083,
+> payment 8084, shipping 8085, user 8086, review 8087, search 8088.
+
 # 02 — Endpoints (from controllers)
 
 Format: `METHOD path` — `Controller.java:line`. Headers: U = `X-User-Id`, I = `Idempotency-Key`, G = `X-Cart-Token`.

@@ -13,6 +13,11 @@ import org.springframework.web.bind.annotation.*;
 public class InternalInventoryController {
     private final InventoryService inventoryService;
 
+    @PostMapping("/skus/batch")
+    public StockBatchResponse getStockBatch(@RequestBody @Valid StockBatchRequest request) {
+        return inventoryService.getStockBatch(request);
+    }
+
     @PostMapping("/reservations")
     @ResponseStatus(HttpStatus.CREATED)
     public ReservationResponse createReservation(@RequestBody @Valid ReservationRequest request) {

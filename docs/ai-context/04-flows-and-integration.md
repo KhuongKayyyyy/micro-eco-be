@@ -1,6 +1,16 @@
 # 04 — Flows & inter-service integration (as implemented)
 
-## Reality check
+## UPDATE (supersedes parts below)
+- **Checkout**: `createCheckout` ignores client prices; each SKU is resolved via productService `GET /internal/v1/products/skus/{sku}` (salePrice, name),
+  duplicate SKUs are rejected, stock is reserved via inventory `POST /internal/v1/inventory/reservations`; non-SUCCESS -> reservation released and
+  `InsufficientResourceException` (failing SKUs listed), order not saved. `reservationId` is stored on the order. Cancel -> release; payment PAID -> confirm.
+  Product/inventory down -> `ExternalServiceException`. Idempotency-Key behaviour is unchanged.
+- **Cart**: add/update item resolves the SKU snapshot (productId-only requests use `/internal/v1/products/{id}/snapshot`); unknown SKU -> 404.
+- **Product detail**: stock per SKU from inventory batch endpoint, rating from review `rating-summary`; on failure null/0 + warning, page never fails.
+- **Auth**: userService issues HS256 JWTs (access 15 min, refresh 7 days with rotation stored in `refresh_tokens`, guest 30 days, secret `JWT_SECRET`).
+  Gateway validates the token and sets `X-User-Id`/`X-User-Role`; services keep trusting `X-User-Id`. Gateway adds `X-Correlation-ID`, CORS, Redis rate limit.
+
+## Reality check (historical)
 Services are mostly **isolated**: the only declared HTTP client in code is
 `orderService/client/PaymentClient` (Feign, `POST /api/v1/payments/intents`, url `${clients.payment.url:http://localhost:8082}`,
 fallback `PaymentClientFallback`, Resilience4j CB `paymentService`: window 10, failure 50%, open 10s, half-open 3, timeout 3s).

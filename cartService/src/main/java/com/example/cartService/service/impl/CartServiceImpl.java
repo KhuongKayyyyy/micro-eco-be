@@ -1,5 +1,7 @@
 package com.example.cartService.service.impl;
 
+import com.example.cartService.client.ProductClient;
+import com.example.cartService.client.dto.ProductSnapshot;
 import com.example.cartService.dto.*;
 import com.example.cartService.entity.Cart;
 import com.example.cartService.exception.CartLockedException;
@@ -7,6 +9,7 @@ import com.example.cartService.exception.CartNotFoundException;
 import com.example.cartService.exception.ItemNotFoundException;
 import com.example.cartService.repository.CartRepository;
 import com.example.cartService.service.CartService;
+import com.example.shared.exception.ValidationException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -24,6 +27,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CartServiceImpl implements CartService {
     private final CartRepository cartRepository;
+    private final ProductClient productClient;
 
     @Override
     public CartResponse getCart(String userId) {
@@ -35,31 +39,7 @@ public class CartServiceImpl implements CartService {
     public CartResponse addItem(String userId, AddItemRequest request) {
         Cart cart = getOrCreateCart(userId);
         checkCartNotLocked(cart);
-
-        // Check if item already exists
-        Cart.CartItem existingItem = cart.getItems().stream()
-                .filter(item -> item.getProductId().equals(request.getProductId())
-                        && (request.getSku() == null || request.getSku().equals(item.getSku())))
-                .findFirst()
-                .orElse(null);
-
-        if (existingItem != null) {
-            existingItem.setQuantity(existingItem.getQuantity() + request.getQuantity());
-        } else {
-            Cart.CartItem newItem = Cart.CartItem.builder()
-                    .itemId(UUID.randomUUID().toString())
-                    .productId(request.getProductId())
-                    .sku(request.getSku() != null ? request.getSku() : request.getProductId())
-                    .productName(resolveProductName(request.getProductId()))
-                    .thumbnail(null)
-                    .unitPrice(resolveUnitPrice(request.getProductId(), request.getSku()))
-                    .quantity(request.getQuantity())
-                    .selected(true)
-                    .addedAt(LocalDateTime.now())
-                    .build();
-            cart.getItems().add(newItem);
-        }
-
+        addOrIncrementItem(cart, request);
         cart.setUpdatedAt(LocalDateTime.now());
         return toResponse(cartRepository.save(cart));
     }
@@ -71,6 +51,8 @@ public class CartServiceImpl implements CartService {
 
         Cart.CartItem item = findItem(cart, itemId);
         if (request.getQuantity() != null) {
+            ProductSnapshot snapshot = productClient.getSkuSnapshot(item.getSku());
+            applySnapshot(item, snapshot);
             item.setQuantity(request.getQuantity());
         }
         if (request.getSelected() != null) {
@@ -183,19 +165,7 @@ public class CartServiceImpl implements CartService {
     public CartResponse addItemToGuestCart(String cartToken, AddItemRequest request) {
         Cart cart = cartRepository.findByGuestToken(cartToken)
                 .orElseGet(() -> createGuestCart(cartToken));
-
-        Cart.CartItem newItem = Cart.CartItem.builder()
-                .itemId(UUID.randomUUID().toString())
-                .productId(request.getProductId())
-                .sku(request.getSku() != null ? request.getSku() : request.getProductId())
-                .productName(resolveProductName(request.getProductId()))
-                .unitPrice(resolveUnitPrice(request.getProductId(), request.getSku()))
-                .quantity(request.getQuantity())
-                .selected(true)
-                .addedAt(LocalDateTime.now())
-                .build();
-
-        cart.getItems().add(newItem);
+        addOrIncrementItem(cart, request);
         cart.setUpdatedAt(LocalDateTime.now());
 
         return toResponse(cartRepository.save(cart));
@@ -212,7 +182,8 @@ public class CartServiceImpl implements CartService {
 
         for (Cart.CartItem guestItem : guestCart.getItems()) {
             Cart.CartItem existingItem = userCart.getItems().stream()
-                    .filter(item -> item.getProductId().equals(guestItem.getProductId()))
+                    .filter(item -> item.getProductId().equals(guestItem.getProductId())
+                            && Objects.equals(item.getSku(), guestItem.getSku()))
                     .findFirst()
                     .orElse(null);
 
@@ -325,13 +296,45 @@ public class CartServiceImpl implements CartService {
                 .orElseThrow(() -> new ItemNotFoundException(itemId));
     }
 
-    private String resolveProductName(String productId) {
-        return "Product " + productId;
+    private ProductSnapshot resolveSnapshot(AddItemRequest request) {
+        if (request.getSku() == null || request.getSku().isBlank()) {
+            return productClient.getProductSnapshot(request.getProductId());
+        }
+        ProductSnapshot snapshot = productClient.getSkuSnapshot(request.getSku());
+        if (snapshot.getProductId() != null && !snapshot.getProductId().equals(request.getProductId())) {
+            throw new ValidationException("SKU " + request.getSku() + " does not belong to product " + request.getProductId());
+        }
+        return snapshot;
     }
 
-    private BigDecimal resolveUnitPrice(String productId, String sku) {
-        long seed = Math.abs(Objects.hash(productId, sku));
-        return BigDecimal.valueOf(100000L + (seed % 50000L));
+    private void applySnapshot(Cart.CartItem item, ProductSnapshot snapshot) {
+        item.setSku(snapshot.getSku());
+        item.setProductName(snapshot.getName());
+        item.setThumbnail(snapshot.getThumbnail());
+        item.setUnitPrice(snapshot.getSalePrice());
+    }
+
+    private void addOrIncrementItem(Cart cart, AddItemRequest request) {
+        ProductSnapshot snapshot = resolveSnapshot(request);
+        Cart.CartItem existing = cart.getItems().stream()
+                .filter(item -> Objects.equals(item.getSku(), snapshot.getSku()))
+                .findFirst()
+                .orElse(null);
+
+        if (existing != null) {
+            applySnapshot(existing, snapshot);
+            existing.setQuantity(existing.getQuantity() + request.getQuantity());
+            return;
+        }
+        Cart.CartItem newItem = Cart.CartItem.builder()
+                .itemId(UUID.randomUUID().toString())
+                .productId(request.getProductId())
+                .quantity(request.getQuantity())
+                .selected(true)
+                .addedAt(LocalDateTime.now())
+                .build();
+        applySnapshot(newItem, snapshot);
+        cart.getItems().add(newItem);
     }
 
     private void validateVoucher(String voucherCode, Cart cart) {

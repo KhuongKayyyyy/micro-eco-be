@@ -7,6 +7,8 @@ public interface InventoryService {
 
     InventoryResponse getBySku(String sku);
 
+    StockBatchResponse getStockBatch(StockBatchRequest request);
+
     ReservationResponse createReservation(ReservationRequest request);
 
     void confirmReservation(String reservationId);

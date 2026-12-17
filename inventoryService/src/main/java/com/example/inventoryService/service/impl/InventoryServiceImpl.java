@@ -40,6 +40,17 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     @Override
+    public StockBatchResponse getStockBatch(StockBatchRequest request) {
+        List<StockBatchResponse.StockItem> items = inventoryRepository.findBySkuIn(request.getSkus()).stream()
+                .map(inv -> StockBatchResponse.StockItem.builder()
+                        .sku(inv.getSku())
+                        .availableQuantity(inv.getAvailableQuantity())
+                        .build())
+                .toList();
+        return StockBatchResponse.builder().items(items).build();
+    }
+
+    @Override
     @Transactional
     public ReservationResponse createReservation(ReservationRequest request) {
         List<ReservationResponse.ReservedItem> reservedItems = new ArrayList<>();

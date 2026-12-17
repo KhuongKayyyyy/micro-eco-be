@@ -1,5 +1,7 @@
 # micro-eco-be — AI Knowledge Base (START HERE)
 
+> NOTE: an `api-gateway` (port 8000), JWT auth, and Feign-based pricing/stock lookups now exist. See the "Update" notes in files 02-06.
+>
 > Generated 2026-12-16 from the ACTUAL source code (branch `feature`, HEAD `7e0f776`).
 > Docs `docs/00..17` describe the TARGET design; `docs/claude/*` is an improvement plan.
 > When they disagree with this KB, **this KB reflects code** — still verify in code before changing anything.

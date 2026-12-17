@@ -30,6 +30,11 @@ public class UserController {
         return userService.refreshToken(request);
     }
 
+    @PostMapping("/api/v1/auth/guest-token")
+    public GuestTokenResponse guestToken() {
+        return userService.guestToken();
+    }
+
     @PostMapping("/api/v1/auth/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@RequestBody @Valid RefreshTokenRequest request) {

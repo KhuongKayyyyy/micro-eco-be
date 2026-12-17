@@ -9,7 +9,12 @@
   (old URI remains in git history if those files were committed).
 - 6. inventoryService Redis: host/port config added, but still no Redis usage in code.
 
-## Open issues
+## DONE (enhancements)
+- #1 API gateway (`api-gateway`, port 8000), #2 JWT auth (userService + gateway validation), #3 server-side pricing + inventory reservation at checkout,
+  #6 real stock/rating on product detail. Open items 7, 9, 10 below are resolved by these (cart now uses `ProductClient`; checkout uses snapshot prices and reserves stock; tokens are JWT with BCrypt passwords).
+- Remaining: no ADMIN-granting endpoint; old UUID refresh tokens invalid; rate limiter fails open if Redis is down; `PaymentClient` still not invoked by checkout.
+
+## Open issues (items 7, 9, 10 resolved, see above)
 7. cartService has `product.service.url` but no HTTP client uses it.
 8. `PaymentClient` declared but never invoked by checkout.
 9. Checkout trusts client prices; no inventory reserve, no cart lock.

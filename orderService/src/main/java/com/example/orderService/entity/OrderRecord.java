@@ -33,6 +33,7 @@ public class OrderRecord {
     private PaymentStatus paymentStatus;
     private ShippingStatus shippingStatus;
     private String idempotencyKey;
+    private String reservationId;
     private List<OrderTimelineEvent> timeline;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
