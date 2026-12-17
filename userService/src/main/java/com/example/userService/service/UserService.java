@@ -5,19 +5,27 @@ import com.example.shared.exception.NotFoundException;
 import com.example.shared.exception.UnauthorizedException;
 import com.example.shared.exception.ValidationException;
 import com.example.userService.entity.Address;
+import com.example.userService.entity.RefreshTokenRecord;
 import com.example.userService.entity.User;
 import com.example.userService.entity.UserStatus;
+import com.example.userService.repository.RefreshTokenRepository;
 import com.example.userService.repository.UserRepository;
+import io.jsonwebtoken.Claims;
 import lombok.Builder;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,18 +36,23 @@ import java.util.UUID;
 public class UserService {
 
     private static final Logger log = LoggerFactory.getLogger(UserService.class);
+    private static final String ROLE_USER = "USER";
 
     private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final JwtService jwtService;
+    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     public AuthResponse register(@Valid RegisterRequest request) {
         ensureEmailAvailable(request.getEmail(), null);
         User user = User.builder()
                 .id(UUID.randomUUID().toString())
                 .email(request.getEmail())
-                .password(request.getPassword())
+                .password(passwordEncoder.encode(request.getPassword()))
                 .fullName(request.getFullName())
                 .phone(request.getPhone())
                 .status(UserStatus.ACTIVE)
+                .role(ROLE_USER)
                 .addresses(new ArrayList<>())
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
@@ -51,28 +64,54 @@ public class UserService {
     public AuthResponse login(@Valid LoginRequest request) {
         User user = userRepository.findByEmailIgnoreCase(request.getEmail())
                 .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
-        if (!user.getPassword().equals(request.getPassword())) {
+        if (!passwordMatches(user.getPassword(), request.getPassword())) {
             throw new UnauthorizedException("Invalid credentials");
+        }
+        ensureActive(user);
+        if (!isBcrypt(user.getPassword())) {
+            // transition: legacy plain-text password verified, store it hashed from now on
+            user.setPassword(passwordEncoder.encode(request.getPassword()));
         }
         return issueTokens(user);
     }
 
     public TokenResponse refreshToken(@Valid RefreshTokenRequest request) {
-        User user = getUserByRefreshToken(request.getRefreshToken());
-        TokenResponse response = TokenResponse.builder()
-                .accessToken(UUID.randomUUID().toString())
-                .refreshToken(user.getRefreshToken())
+        Claims claims = jwtService.parseRefreshToken(request.getRefreshToken());
+        RefreshTokenRecord record = refreshTokenRepository.findById(claims.getId())
+                .orElseThrow(() -> new UnauthorizedException("Refresh token is invalid"));
+        if (record.isRevoked()) {
+            // a rotated token was presented again: assume theft and drop every session of this user
+            revokeAllTokens(record.getUserId());
+            throw new UnauthorizedException("Refresh token has been revoked");
+        }
+        User user = userRepository.findById(record.getUserId())
+                .orElseThrow(() -> new UnauthorizedException("Refresh token is invalid"));
+        ensureActive(user);
+        record.setRevoked(true);
+        refreshTokenRepository.save(record);
+        TokenPair pair = newTokenPair(user);
+        return TokenResponse.builder()
+                .accessToken(pair.accessToken())
+                .refreshToken(pair.refreshToken())
+                .expiresIn(jwtService.accessTtlSeconds())
                 .build();
-        user.setUpdatedAt(LocalDateTime.now());
-        userRepository.save(user);
-        return response;
     }
 
     public void logout(@Valid RefreshTokenRequest request) {
-        User user = getUserByRefreshToken(request.getRefreshToken());
-        user.setRefreshToken(null);
-        user.setUpdatedAt(LocalDateTime.now());
-        userRepository.save(user);
+        Claims claims = jwtService.parseRefreshToken(request.getRefreshToken());
+        refreshTokenRepository.findById(claims.getId()).ifPresent(record -> {
+            record.setRevoked(true);
+            refreshTokenRepository.save(record);
+        });
+    }
+
+    public GuestTokenResponse guestToken() {
+        String guestId = "GUEST_" + UUID.randomUUID();
+        return GuestTokenResponse.builder()
+                .guestId(guestId)
+                .accessToken(jwtService.createGuestToken(guestId))
+                .expiresIn(jwtService.guestTtlSeconds())
+                .build();
     }
 
     public ForgotPasswordResponse forgotPassword(@Valid ForgotPasswordRequest request) {
@@ -99,7 +138,7 @@ public class UserService {
     public void resetPassword(@Valid ResetPasswordRequest request) {
         User user = findByEmail(request.getEmail());
         validateOtp(user, request.getOtp());
-        user.setPassword(request.getNewPassword());
+        user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setOtp(null);
         user.setOtpVerified(false);
         user.setUpdatedAt(LocalDateTime.now());
@@ -135,10 +174,10 @@ public class UserService {
 
     public void changePassword(String userId, @Valid UpdatePasswordRequest request) {
         User user = findUser(userId);
-        if (!user.getPassword().equals(request.getCurrentPassword())) {
+        if (!passwordMatches(user.getPassword(), request.getCurrentPassword())) {
             throw new ValidationException("Current password is invalid");
         }
-        user.setPassword(request.getNewPassword());
+        user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setUpdatedAt(LocalDateTime.now());
         userRepository.save(user);
     }
@@ -236,23 +275,66 @@ public class UserService {
     }
 
     private AuthResponse issueTokens(User user) {
-        String accessToken = UUID.randomUUID().toString();
-        String refreshToken = UUID.randomUUID().toString();
-        user.setRefreshToken(refreshToken);
+        TokenPair pair = newTokenPair(user);
         user.setUpdatedAt(LocalDateTime.now());
         userRepository.save(user);
         return AuthResponse.builder()
                 .userId(user.getId())
                 .email(user.getEmail())
                 .fullName(user.getFullName())
-                .accessToken(accessToken)
-                .refreshToken(refreshToken)
+                .role(roleOf(user))
+                .accessToken(pair.accessToken())
+                .refreshToken(pair.refreshToken())
+                .expiresIn(jwtService.accessTtlSeconds())
                 .build();
     }
 
-    private User getUserByRefreshToken(String refreshToken) {
-        return userRepository.findByRefreshToken(refreshToken)
-                .orElseThrow(() -> new UnauthorizedException("Refresh token is invalid"));
+    private TokenPair newTokenPair(User user) {
+        String tokenId = jwtService.newTokenId();
+        String role = roleOf(user);
+        refreshTokenRepository.save(RefreshTokenRecord.builder()
+                .id(tokenId)
+                .userId(user.getId())
+                .revoked(false)
+                .createdAt(Instant.now())
+                .expiresAt(jwtService.refreshExpiry())
+                .build());
+        return new TokenPair(
+                jwtService.createAccessToken(user.getId(), role),
+                jwtService.createRefreshToken(user.getId(), role, tokenId));
+    }
+
+    private void revokeAllTokens(String userId) {
+        List<RefreshTokenRecord> active = refreshTokenRepository.findByUserIdAndRevokedFalse(userId);
+        active.forEach(r -> r.setRevoked(true));
+        refreshTokenRepository.saveAll(active);
+    }
+
+    private static String roleOf(User user) {
+        return user.getRole() != null ? user.getRole() : ROLE_USER;
+    }
+
+    private static void ensureActive(User user) {
+        if (user.getStatus() != null && user.getStatus() != UserStatus.ACTIVE) {
+            throw new UnauthorizedException("Account is not active");
+        }
+    }
+
+    private static boolean isBcrypt(String stored) {
+        return stored != null && stored.matches("^\\$2[aby]\\$.*");
+    }
+
+    private boolean passwordMatches(String stored, String raw) {
+        if (stored == null || raw == null) {
+            return false;
+        }
+        if (isBcrypt(stored)) {
+            return passwordEncoder.matches(raw, stored);
+        }
+        return MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), raw.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private record TokenPair(String accessToken, String refreshToken) {
     }
 
     private User findByEmail(String email) {
@@ -338,6 +420,15 @@ public class UserService {
     public static class TokenResponse {
         private String accessToken;
         private String refreshToken;
+        private Long expiresIn;
+    }
+
+    @Data
+    @Builder
+    public static class GuestTokenResponse {
+        private String guestId;
+        private String accessToken;
+        private Long expiresIn;
     }
 
     @Data
@@ -346,8 +437,10 @@ public class UserService {
         private String userId;
         private String email;
         private String fullName;
+        private String role;
         private String accessToken;
         private String refreshToken;
+        private Long expiresIn;
     }
 
     @Data

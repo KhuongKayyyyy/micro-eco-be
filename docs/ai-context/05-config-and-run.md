@@ -30,6 +30,22 @@ plus tracing (`management.zipkin...` -> http://localhost:9411/api/v2/spans, samp
 - If neither is found -> falls back to local `mongodb://localhost:27017` (docker-compose mongo).
 - `*.properties.bak` (pre-fix backups, still contain the old URI) are git-ignored; delete when no longer needed.
 
+## New config keys (pricing, detail, JWT, gateway)
+- `clients.product.url` (cart, order), `clients.inventory.url` (order, product), `clients.review.url` (product); plus
+  `spring.cloud.openfeign.circuitbreaker.enabled=true`, `resilience4j.circuitbreaker.configs.default.*`, `resilience4j.timelimiter.configs.default.timeout-duration`.
+- userService: `jwt.secret=${JWT_SECRET}` (required, no default, at least 32 bytes; put `JWT_SECRET=...` in the git-ignored root `local-secrets.properties` or an env var, otherwise startup fails), `jwt.access-ttl-minutes=15`, `jwt.refresh-ttl-days=7`, `jwt.guest-ttl-days=30`.
+- api-gateway (`api-gateway/src/main/resources/application.yml`, port 8000): `jwt.secret=${JWT_SECRET}` (required, must equal userService),
+  `GATEWAY_CORS_ORIGIN_PATTERNS`, `UPSTREAM_<NAME>_URL` env overrides (`gateway.upstreams.*`), `gateway.rate-limit.*` (replenish 20 / burst 40),
+  `REDIS_HOST`, `REDIS_PORT`. Set the same `JWT_SECRET` env var for userService and api-gateway outside local dev.
+
+## api-gateway (IntelliJ)
+Open the repo root, import `api-gateway/pom.xml` as a Maven project, run `ApiGatewayApplication` (set env `JWT_SECRET` if not using the dev default).
+Or: `cd api-gateway && mvn spring-boot:run`. Requires Redis on 6379. Test: `mvn test`. Call `http://localhost:8000/api/v1/...` instead of service ports.
+Admin role: no endpoint grants it; set `role: "ADMIN"` on the user document in Mongo.
+
+## Start order
+redis + mongo (`docker compose up -d`) -> `shared` install -> product -> inventory -> review -> cart -> order -> user -> (payment, shipping, search, ...) -> api-gateway.
+
 ## Run locally
 1. `docker compose up -d` at repo root (mongo 27017, redis 6379, zipkin 9411) — needed for Redis/Zipkin, and Mongo if not using Atlas.
 2. `cd shared && mvn clean install` (all services depend on it).

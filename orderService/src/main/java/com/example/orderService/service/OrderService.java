@@ -1,5 +1,10 @@
 package com.example.orderService.service;
 
+import com.example.orderService.client.InventoryClient;
+import com.example.orderService.client.ProductClient;
+import com.example.orderService.client.dto.ProductSnapshot;
+import com.example.orderService.client.dto.ReservationRequest;
+import com.example.orderService.client.dto.ReservationResponse;
 import com.example.orderService.entity.OrderItemRecord;
 import com.example.orderService.entity.OrderRecord;
 import com.example.orderService.entity.OrderStatus;
@@ -8,7 +13,9 @@ import com.example.orderService.entity.PaymentStatus;
 import com.example.orderService.entity.ShippingStatus;
 import com.example.orderService.repository.OrderRepository;
 import com.example.shared.exception.ForbiddenException;
+import com.example.shared.exception.InsufficientResourceException;
 import com.example.shared.exception.NotFoundException;
+import com.example.shared.exception.ValidationException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -23,8 +30,11 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -33,6 +43,8 @@ public class OrderService {
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private final OrderRepository orderRepository;
+    private final ProductClient productClient;
+    private final InventoryClient inventoryClient;
 
     public CheckoutResponse checkout(String userId, String idempotencyKey, @Valid CheckoutRequest request) {
         return orderRepository.findByIdempotencyKey(idempotencyKey)
@@ -55,6 +67,9 @@ public class OrderService {
     public void cancelOrder(String userId, String orderId) {
         OrderRecord order = findOrder(orderId);
         ensureAccess(userId, order);
+        if (order.getStatus() != OrderStatus.CANCELED) {
+            releaseReservationIfHeld(order);
+        }
         order.setStatus(OrderStatus.CANCELED);
         order.setUpdatedAt(LocalDateTime.now());
         appendTimeline(order, "CANCELED", "Order canceled by customer");
@@ -90,7 +105,11 @@ public class OrderService {
 
     public OrderResponse updateAdminStatus(String orderId, @Valid UpdateOrderStatusRequest request) {
         OrderRecord order = findOrder(orderId);
-        order.setStatus(OrderStatus.valueOf(request.getStatus().toUpperCase()));
+        OrderStatus newStatus = OrderStatus.valueOf(request.getStatus().toUpperCase());
+        if (newStatus == OrderStatus.CANCELED && order.getStatus() != OrderStatus.CANCELED) {
+            releaseReservationIfHeld(order);
+        }
+        order.setStatus(newStatus);
         order.setUpdatedAt(LocalDateTime.now());
         appendTimeline(order, order.getStatus().name(), "Status updated by admin");
         log.info("Updating order {} status to {}", orderId, order.getStatus());
@@ -113,7 +132,12 @@ public class OrderService {
 
     public OrderResponse updatePaymentStatus(String orderId, @Valid PaymentStatusUpdateRequest request) {
         OrderRecord order = findOrder(orderId);
-        order.setPaymentStatus(PaymentStatus.valueOf(request.getPaymentStatus().toUpperCase()));
+        PaymentStatus previous = order.getPaymentStatus();
+        PaymentStatus next = PaymentStatus.valueOf(request.getPaymentStatus().toUpperCase());
+        if (next == PaymentStatus.PAID && previous != PaymentStatus.PAID && order.getReservationId() != null) {
+            inventoryClient.confirm(order.getReservationId());
+        }
+        order.setPaymentStatus(next);
         if (order.getPaymentStatus() == PaymentStatus.PAID && order.getStatus() == OrderStatus.PENDING_PAYMENT) {
             order.setStatus(OrderStatus.PAID);
         }
@@ -140,27 +164,27 @@ public class OrderService {
     }
 
     private CheckoutResponse createCheckout(String userId, String idempotencyKey, CheckoutRequest request) {
-        BigDecimal subtotal = request.getItems().stream()
-                .map(item -> item.getUnitPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
+        Set<String> seenSkus = new HashSet<>();
+        List<OrderItemRecord> items = new ArrayList<>();
+        for (CheckoutItemRequest item : request.getItems()) {
+            if (!seenSkus.add(item.getSku())) {
+                throw new ValidationException("Duplicate SKU in checkout items: " + item.getSku());
+            }
+            items.add(toOrderItem(item));
+        }
+        BigDecimal subtotal = items.stream()
+                .map(OrderItemRecord::getLineTotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal shippingFee = request.getShippingFee() != null ? request.getShippingFee() : BigDecimal.valueOf(30000);
         BigDecimal discount = request.getDiscount() != null ? request.getDiscount() : BigDecimal.ZERO;
 
-        List<OrderItemRecord> items = request.getItems().stream()
-                .map(item -> OrderItemRecord.builder()
-                        .productId(item.getProductId())
-                        .sku(item.getSku())
-                        .productName(item.getProductName())
-                        .quantity(item.getQuantity())
-                        .unitPrice(item.getUnitPrice())
-                        .lineTotal(item.getUnitPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
-                        .build())
-                .toList();
+        String orderId = UUID.randomUUID().toString();
+        String reservationId = reserveStock(orderId, items);
 
         OrderRecord order = OrderRecord.builder()
-                .id(UUID.randomUUID().toString())
+                .id(orderId)
                 .userId(userId)
-                .items(new ArrayList<>(items))
+                .items(items)
                 .subtotal(subtotal)
                 .shippingFee(shippingFee)
                 .discount(discount)
@@ -171,13 +195,78 @@ public class OrderService {
                 .paymentStatus(PaymentStatus.PENDING)
                 .shippingStatus(ShippingStatus.NOT_CREATED)
                 .idempotencyKey(idempotencyKey)
+                .reservationId(reservationId)
                 .timeline(new ArrayList<>())
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
                 .build();
         appendTimeline(order, "PENDING_PAYMENT", "Checkout created");
         log.info("Creating checkout order {} for user {}", order.getId(), userId);
-        return CheckoutResponse.from(orderRepository.save(order));
+        try {
+            return CheckoutResponse.from(orderRepository.save(order));
+        } catch (RuntimeException e) {
+            releaseQuietly(reservationId);
+            throw e;
+        }
+    }
+
+    /** Builds an order line from the product snapshot; any client supplied price or name is ignored. */
+    private OrderItemRecord toOrderItem(CheckoutItemRequest item) {
+        ProductSnapshot snapshot = productClient.getSkuSnapshot(item.getSku());
+        if (snapshot.getProductId() != null && !snapshot.getProductId().equals(item.getProductId())) {
+            throw new ValidationException("SKU " + item.getSku() + " does not belong to product " + item.getProductId());
+        }
+        if (snapshot.getSalePrice() == null) {
+            throw new ValidationException("SKU " + item.getSku() + " has no price");
+        }
+        return OrderItemRecord.builder()
+                .productId(item.getProductId())
+                .sku(snapshot.getSku() != null ? snapshot.getSku() : item.getSku())
+                .productName(snapshot.getName())
+                .quantity(item.getQuantity())
+                .unitPrice(snapshot.getSalePrice())
+                .lineTotal(snapshot.getSalePrice().multiply(BigDecimal.valueOf(item.getQuantity())))
+                .build();
+    }
+
+    private String reserveStock(String orderId, List<OrderItemRecord> items) {
+        ReservationResponse reservation = inventoryClient.reserve(ReservationRequest.builder()
+                .orderId(orderId)
+                .items(items.stream()
+                        .map(i -> ReservationRequest.Item.builder()
+                                .sku(i.getSku())
+                                .productId(i.getProductId())
+                                .quantity(i.getQuantity())
+                                .build())
+                        .toList())
+                .build());
+        if (!"SUCCESS".equals(reservation.getStatus())) {
+            // PARTIAL_FAILURE keeps the successful lines reserved, so give them back
+            releaseQuietly(reservation.getReservationId());
+            String failures = reservation.getItems() == null ? "" : reservation.getItems().stream()
+                    .filter(i -> !Boolean.TRUE.equals(i.getSuccess()))
+                    .map(i -> i.getSku() + " (" + i.getFailureReason() + ")")
+                    .collect(Collectors.joining(", "));
+            throw new InsufficientResourceException("Insufficient stock for SKUs: " + failures);
+        }
+        return reservation.getReservationId();
+    }
+
+    private void releaseQuietly(String reservationId) {
+        if (reservationId == null) {
+            return;
+        }
+        try {
+            inventoryClient.release(reservationId);
+        } catch (RuntimeException e) {
+            log.warn("Could not release reservation {}: {}", reservationId, e.getMessage());
+        }
+    }
+
+    private void releaseReservationIfHeld(OrderRecord order) {
+        if (order.getReservationId() != null && order.getPaymentStatus() != PaymentStatus.PAID) {
+            inventoryClient.release(order.getReservationId());
+        }
     }
 
     private OrderRecord findOrder(String orderId) {
@@ -224,12 +313,14 @@ public class OrderService {
         private String productId;
         @NotBlank
         private String sku;
-        @NotBlank
+        /** Deprecated and ignored: the name comes from ProductService. */
+        @Deprecated
         private String productName;
         @NotNull
         @Min(1)
         private Integer quantity;
-        @NotNull
+        /** Deprecated and ignored: the price comes from ProductService. Kept so existing clients still deserialize. */
+        @Deprecated
         private BigDecimal unitPrice;
     }
 

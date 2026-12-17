@@ -18,6 +18,12 @@ Root: `C:\Users\knguyen304\Desktop\code\ignore\micro-eco-be`
 | notificationService | NOT SET | NOT SET | notification_messages, notification_templates | `service/NotificationService.java` (203) | |
 | analyticsService | NOT SET | NOT SET | analytics_events, analytics_order_snapshots, analytics_product_snapshots | `service/AnalyticsService.java` (248) | |
 
+| **api-gateway** (new, reactive Spring Cloud Gateway, NOT depending on `shared`) | 8000 | none | none | `filter/AuthenticationGlobalFilter`, `security/AccessPolicy`, `security/JwtVerifier`, `application.yml` | Redis (rate limiter), jjwt; routes to all services, blocks `/internal/**` |
+
+Feign clients added: cartService -> product (`ProductClient`); orderService -> product (`ProductClient`), inventory (`InventoryClient`), payment;
+productService -> inventory (`InventoryClient`, batch stock), review (`ReviewClient`, rating summary). All use Resilience4j circuit breakers and fallback(factories).
+userService now uses jjwt + spring-security-crypto (BCrypt).
+
 Paths are relative to `<service>/src/main/java/com/example/<service>/`.
 
 ## Common dependencies (every service pom)

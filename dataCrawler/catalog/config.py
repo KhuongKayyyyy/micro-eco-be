@@ -13,6 +13,24 @@ URLs were taken from the cellphones menu on 2026-12-16. If a page returns 404 th
 B = "https://cellphones.com.vn"
 
 CATEGORIES = {
+    "phone": {
+        "root": "Phone",
+        "sources": [
+            *[{"url": f"{B}/mobile/{slug}.html", "brand": brand, "limit": 150} for slug, brand in [
+                ("apple", "Apple"), ("samsung", "Samsung"), ("xiaomi", "Xiaomi"), ("oppo", "Oppo"),
+                ("tecno", "Tecno"), ("honor", "Honor"), ("nubia", "Nubia"), ("sony", "Sony"), ("nokia", "Nokia"),
+                ("infinix", "Infinix"), ("nothing-phone", "Nothing"), ("masstel", "Masstel"), ("realme", "Realme"),
+                ("huawei", "Huawei"), ("meizu", "Meizu"), ("vivo", "Vivo"), ("oneplus", "OnePlus"), ("asus", "Asus"),
+                ("itel", "Itel"), ("tcl", "TCL"), ("benco", "Benco")]],
+            *[{"url": f"{B}/mobile/{slug}.html", "sub": sub, "limit": 100} for slug, sub in [
+                ("ai", "AI Phone"), ("dien-thoai-gaming", "Gaming Phone"), ("dien-thoai-pin-trau", "Long-lasting battery Phone"),
+                ("dien-thoai-chup-anh-quay-phim", "Camera Phone"), ("dien-thoai-pho-thong", "Basics Phone"),
+                # not linked from the menu (2026-12-17); kept in case they exist
+                ("dien-thoai-5g", "5G Phone"), ("dien-thoai-gap", "Foldable Phone")]],
+            {"url": f"{B}/mobile/samsung/galaxy-z/z8-series.html", "sub": "Foldable Phone"},
+            {"url": f"{B}/mobile/apple/iphone-duo.html", "sub": "Foldable Phone"},
+        ],
+    },
     "laptop": {
         "root": "Laptop",
         "sources": [

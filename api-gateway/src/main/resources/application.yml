@@ -1,0 +1,119 @@
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: "optional:file:../local-secrets.properties,optional:file:./local-secrets.properties"
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 30s
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowedOriginPatterns: ${GATEWAY_CORS_ORIGIN_PATTERNS:http://localhost:*,http://127.0.0.1:*}
+                allowedMethods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+                allowedHeaders: "*"
+                exposedHeaders: X-Correlation-ID
+                maxAge: 3600
+          default-filters:
+            - name: RequestRateLimiter
+              args:
+                key-resolver: "#{@userOrIpKeyResolver}"
+                redis-rate-limiter.replenishRate: ${gateway.rate-limit.replenish-rate:20}
+                redis-rate-limiter.burstCapacity: ${gateway.rate-limit.burst-capacity:40}
+                redis-rate-limiter.requestedTokens: 1
+          routes:
+            # Review list lives under /products, so it must be matched before the product route.
+            - id: review-service
+              uri: ${gateway.upstreams.review}
+              order: 1
+              predicates:
+                - Path=/api/v1/products/*/reviews,/api/v1/reviews/**,/api/v1/admin/reviews/**
+            - id: product-service
+              uri: ${gateway.upstreams.product}
+              order: 2
+              predicates:
+                - Path=/api/v1/products/**,/api/v1/brands/**,/brand/**,/product-categories/**,/articles/**,/api/v1/admin/products/**
+            - id: cart-service
+              uri: ${gateway.upstreams.cart}
+              order: 2
+              predicates:
+                - Path=/api/v1/cart/**,/api/v1/guest-cart/**
+            - id: inventory-service
+              uri: ${gateway.upstreams.inventory}
+              order: 2
+              predicates:
+                - Path=/api/v1/inventory/**,/api/v1/admin/inventory/**
+            - id: order-service
+              uri: ${gateway.upstreams.order}
+              order: 2
+              predicates:
+                - Path=/api/v1/orders/**,/api/v1/admin/orders/**
+            - id: payment-service
+              uri: ${gateway.upstreams.payment}
+              order: 2
+              predicates:
+                - Path=/api/v1/payments/**,/api/v1/admin/payments/**
+            - id: shipping-service
+              uri: ${gateway.upstreams.shipping}
+              order: 2
+              predicates:
+                - Path=/api/v1/shipping/**,/api/v1/admin/shipping/**
+            - id: user-service
+              uri: ${gateway.upstreams.user}
+              order: 2
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/users/**,/api/v1/admin/users/**
+            - id: search-service
+              uri: ${gateway.upstreams.search}
+              order: 2
+              predicates:
+                - Path=/api/v1/search/**,/api/v1/admin/search/**
+            - id: notification-service
+              uri: ${gateway.upstreams.notification}
+              order: 2
+              predicates:
+                - Path=/api/v1/admin/notification-templates/**
+            - id: analytics-service
+              uri: ${gateway.upstreams.analytics}
+              order: 2
+              predicates:
+                - Path=/api/v1/admin/analytics/**
+
+server:
+  port: 8000
+
+# Upstream service URLs (override per environment)
+gateway:
+  upstreams:
+    product: ${UPSTREAM_PRODUCT_URL:http://localhost:8080}
+    cart: ${UPSTREAM_CART_URL:http://localhost:8081}
+    inventory: ${UPSTREAM_INVENTORY_URL:http://localhost:8082}
+    order: ${UPSTREAM_ORDER_URL:http://localhost:8083}
+    payment: ${UPSTREAM_PAYMENT_URL:http://localhost:8084}
+    shipping: ${UPSTREAM_SHIPPING_URL:http://localhost:8085}
+    user: ${UPSTREAM_USER_URL:http://localhost:8086}
+    review: ${UPSTREAM_REVIEW_URL:http://localhost:8087}
+    search: ${UPSTREAM_SEARCH_URL:http://localhost:8088}
+    notification: ${UPSTREAM_NOTIFICATION_URL:http://localhost:8089}
+    analytics: ${UPSTREAM_ANALYTICS_URL:http://localhost:8090}
+  rate-limit:
+    replenish-rate: 20
+    burst-capacity: 40
+
+# JWT (HS256). Must be the same secret as userService. Required: set JWT_SECRET (env var or local-secrets.properties).
+jwt:
+  secret: ${JWT_SECRET}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

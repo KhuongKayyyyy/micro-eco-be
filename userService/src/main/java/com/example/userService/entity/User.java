@@ -35,6 +35,8 @@ public class User {
     private List<Address> addresses = new ArrayList<>();
 
     private String refreshToken;
+    /** USER (default when null) or ADMIN. */
+    private String role;
     private String otp;
     private LocalDateTime otpExpiresAt;
     private Boolean otpVerified;

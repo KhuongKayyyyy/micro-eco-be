@@ -1,3 +1,8 @@
+> Update: new collection `refresh_tokens` (userService; `RefreshTokenRecord`: id=jti, userId, revoked, expiresAt with TTL index).
+> `User.role` (USER default, ADMIN set manually in Mongo). `OrderRecord.reservationId` (inventory reservation). Order items store
+> sku/productName/unitPrice from the productService snapshot (never from the client). Cart items store price/name/thumbnail/sku from the snapshot.
+> Passwords are BCrypt hashes (legacy plain passwords are re-hashed on next login).
+
 # 03 — Data model (Mongo collections & enums)
 
 > SKU model (2026-12-16, `dataCrawler/catalog/migrate_skus.py` applied on Atlas + local):
