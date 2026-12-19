@@ -20,13 +20,15 @@ import java.util.List;
 public class ShippingController {
     private final ShippingService shippingService;
 
-    @Operation(summary = "Estimate shipping fee", description = "Estimates the fee in VND from the parcel weight and destination. All parameters are optional.", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Estimate shipping fee", description = "Estimates the fee in VND. Rule table: fee = provider base (GHN 25000, GHTK 20000, VNP 35000) + weight x provider rate per kg (1500 / 1200 / 2000) + location fee (0 for urban districts of Hanoi and HCMC, 5000 for other places in those two cities, 12000 for other provinces). Urban districts also deliver one day faster. Without providerCode the GHN rule is used. All parameters are optional.", security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponse(responseCode = "400", description = "Unknown providerCode")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
     @GetMapping("/api/v1/shipping/fee-estimate")
-    public FeeEstimateResponse estimateFee(@Parameter(description = "Parcel weight") @RequestParam(required = false) BigDecimal weight,
-                                           @Parameter(description = "Destination province") @RequestParam(required = false) String province,
-                                           @Parameter(description = "Destination district") @RequestParam(required = false) String district) {
-        return shippingService.estimateFee(weight, province, district);
+    public FeeEstimateResponse estimateFee(@Parameter(description = "Parcel weight in kg") @RequestParam(required = false) BigDecimal weight,
+                                           @Parameter(description = "Destination province or city, e.g. Hanoi or HCMC (diacritics and spacing are ignored)") @RequestParam(required = false) String province,
+                                           @Parameter(description = "Destination district, e.g. Cau Giay or Quan 1") @RequestParam(required = false) String district,
+                                           @Parameter(description = "Provider code from /shipping/providers: GHN, GHTK or VNP") @RequestParam(required = false) String providerCode) {
+        return shippingService.estimateFee(weight, province, district, providerCode);
     }
 
     @Operation(summary = "List shipping providers", description = "Returns the available shipping providers.", security = @SecurityRequirement(name = "bearerAuth"))

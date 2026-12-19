@@ -22,7 +22,7 @@ public class CartController {
 
     private static final String USER_ID_DESC = "Id of the current user (set by the gateway from the access token)";
 
-    @Operation(summary = "Get the current cart", description = "Returns the cart with items, voucher, shipping address and totals.")
+    @Operation(summary = "Get the current cart", description = "Returns the cart with items, voucher, shipping address and totals. Each item carries `availableQuantity` and `inStock` from live inventory; both are null when the inventory service is unavailable.")
     @ApiResponse(responseCode = "404", description = "Cart not found")
     @GetMapping
     public CartResponse getCart(@Parameter(description = USER_ID_DESC, required = true) @RequestHeader("X-User-Id") String userId) {
@@ -40,9 +40,10 @@ public class CartController {
         return cartService.addItem(userId, request);
     }
 
-    @Operation(summary = "Update a cart item", description = "Changes the quantity of an item in the cart.")
-    @ApiResponse(responseCode = "400", description = "Invalid request")
+    @Operation(summary = "Update a cart item", description = "Changes the quantity and/or the selected flag of an item. Both fields are optional but at least one is required; a request with only `selected` does not touch the quantity. The voucher discount is recomputed.")
+    @ApiResponse(responseCode = "400", description = "Invalid request (quantity below 1, or neither quantity nor selected given)")
     @ApiResponse(responseCode = "404", description = "Cart or item not found")
+    @ApiResponse(responseCode = "409", description = "Cart is locked for checkout")
     @PutMapping("/items/{itemId}")
     public CartResponse updateItem(@Parameter(description = USER_ID_DESC, required = true) @RequestHeader("X-User-Id") String userId,
                                    @Parameter(description = "Cart item id") @PathVariable String itemId,
@@ -96,10 +97,22 @@ public class CartController {
         return cartService.selectShippingAddress(userId, request);
     }
 
-    @Operation(summary = "Preview checkout", description = "Calculates the checkout totals (items, discount, shipping, VAT) without creating an order.")
+    @Operation(summary = "Preview checkout", description = "Calculates the checkout totals (items, discount, shipping) without creating an order. `shippingAddress` is the address saved by select-shipping-address, resolved from the user service (null when none is selected).")
     @ApiResponse(responseCode = "404", description = "Cart not found")
     @GetMapping("/preview-checkout")
     public CheckoutPreviewResponse previewCheckout(@Parameter(description = USER_ID_DESC, required = true) @RequestHeader("X-User-Id") String userId) {
         return cartService.previewCheckout(userId);
+    }
+
+    @Operation(summary = "Merge a guest cart into my cart",
+            description = "Call right after login. Moves the lines of the guest cart owned by the given guest id into the signed-in user's cart: lines are matched by SKU, quantities are summed, the selected flag is kept (true if either side is selected), then the guest cart is deleted. Repeating the call is harmless. Requires a USER token; a GUEST token is rejected.")
+    @ApiResponse(responseCode = "200", description = "Merged; returns the updated user cart")
+    @ApiResponse(responseCode = "400", description = "guestId is missing or is not a GUEST_<uuid> value")
+    @ApiResponse(responseCode = "403", description = "The caller is a guest, not a signed-in user")
+    @ApiResponse(responseCode = "409", description = "The user cart is locked for checkout")
+    @PostMapping("/merge-from-guest")
+    public CartResponse mergeFromGuest(@Parameter(description = USER_ID_DESC, required = true) @RequestHeader("X-User-Id") String userId,
+                                       @RequestBody @Valid MergeFromGuestRequest request) {
+        return cartService.mergeFromGuest(userId, request.getGuestId());
     }
 }

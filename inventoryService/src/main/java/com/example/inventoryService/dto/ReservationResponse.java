@@ -23,5 +23,7 @@ public class ReservationResponse {
         private Integer quantity;
         private Boolean success;
         private String failureReason;
+        /** Units available when the reservation of this SKU failed for lack of stock; null otherwise. */
+        private Integer availableQuantity;
     }
 }

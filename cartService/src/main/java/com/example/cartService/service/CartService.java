@@ -28,10 +28,14 @@ public interface CartService {
 
     void mergeGuestCartToUser(String cartToken, String userId);
 
+    CartResponse mergeFromGuest(String userId, String guestId);
+
     // Internal APIs
     void lockCartForCheckout(String userId);
 
     void releaseCartLock(String userId);
 
     CartSnapshotResponse getCartSnapshot(String userId);
+
+    void removePurchasedItems(String userId, java.util.List<String> skus);
 }

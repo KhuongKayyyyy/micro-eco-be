@@ -1,6 +1,7 @@
 package com.example.shippingService.service;
 
 import com.example.shared.exception.NotFoundException;
+import com.example.shared.exception.ValidationException;
 import com.example.shippingService.entity.ShipmentEvent;
 import com.example.shippingService.entity.ShipmentRecord;
 import com.example.shippingService.entity.ShipmentStatus;
@@ -15,9 +16,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -34,16 +39,83 @@ public class ShippingService {
             new ShippingProviderInfo("VNP", "EXPRESS", "Viettel Post")
     );
 
+    /** Fee rule table per provider: base fee, fee per weight unit (kg) and delivery days. */
+    private record FeeRule(long baseFee, long perWeightUnit, int days) { }
+
+    private static final FeeRule DEFAULT_RULE = new FeeRule(25000, 1500, 2);
+    private static final Map<String, FeeRule> FEE_RULES = Map.of(
+            "GHN", DEFAULT_RULE,
+            "GHTK", new FeeRule(20000, 1200, 4),
+            "VNP", new FeeRule(35000, 2000, 1)
+    );
+
+    private static final long METRO_LOCATION_FEE = 5000;
+    private static final long OTHER_PROVINCE_LOCATION_FEE = 12000;
+    private static final long INNER_DISTRICT_LOCATION_FEE = 0;
+
+    private static final Set<String> HANOI_ALIASES = Set.of("hanoi", "hn", "thanhphohanoi", "tphanoi");
+    private static final Set<String> HCMC_ALIASES = Set.of("hcmc", "hcm", "tphcm", "hochiminh", "hochiminhcity",
+            "thanhphohochiminh", "tphochiminh", "saigon");
+    private static final Set<String> HANOI_URBAN_DISTRICTS = Set.of("badinh", "hoankiem", "haibatrung", "dongda",
+            "tayho", "caugiay", "thanhxuan", "hoangmai", "longbien", "namtuliem", "bactuliem", "hadong");
+    private static final Set<String> HCMC_URBAN_DISTRICTS = Set.of("1", "3", "4", "5", "6", "7", "8", "10", "11", "12",
+            "binhthanh", "phunhuan", "tanbinh", "tanphu", "govap", "binhtan", "thuduc");
+
+    /** Old signature kept for existing callers; no provider means the default (GHN) rule. */
     public FeeEstimateResponse estimateFee(BigDecimal weight, String province, String district) {
-        BigDecimal base = BigDecimal.valueOf(25000);
-        BigDecimal weightFee = weight != null ? weight.multiply(BigDecimal.valueOf(1500)) : BigDecimal.ZERO;
-        BigDecimal locationFee = "Hanoi".equalsIgnoreCase(province) || "HCMC".equalsIgnoreCase(province)
-                ? BigDecimal.valueOf(5000) : BigDecimal.valueOf(12000);
+        return estimateFee(weight, province, district, null);
+    }
+
+    /**
+     * Fee = provider base + weight x provider per-kg rate + location fee.
+     * Location fee: 0 for urban districts of Hanoi/HCMC, 5000 for other places in those cities (or when the
+     * district is unknown), 12000 for every other province. Urban districts also deliver one day faster.
+     */
+    public FeeEstimateResponse estimateFee(BigDecimal weight, String province, String district, String providerCode) {
+        String code = providerCode == null || providerCode.isBlank() ? null : providerCode.trim().toUpperCase();
+        FeeRule rule = code == null ? DEFAULT_RULE : FEE_RULES.get(code);
+        if (rule == null) {
+            throw new ValidationException("Unknown shipping provider: " + providerCode);
+        }
+        BigDecimal base = BigDecimal.valueOf(rule.baseFee());
+        BigDecimal weightFee = weight != null && weight.signum() > 0
+                ? weight.multiply(BigDecimal.valueOf(rule.perWeightUnit())) : BigDecimal.ZERO;
+
+        String city = normalize(province);
+        boolean hanoi = HANOI_ALIASES.contains(city);
+        boolean hcmc = HCMC_ALIASES.contains(city);
+        boolean urbanDistrict = (hanoi && HANOI_URBAN_DISTRICTS.contains(normalizeDistrict(district)))
+                || (hcmc && HCMC_URBAN_DISTRICTS.contains(normalizeDistrict(district)));
+        long locationFee = urbanDistrict ? INNER_DISTRICT_LOCATION_FEE
+                : (hanoi || hcmc) ? METRO_LOCATION_FEE : OTHER_PROVINCE_LOCATION_FEE;
+        int days = urbanDistrict ? Math.max(1, rule.days() - 1) : rule.days();
+
         return FeeEstimateResponse.builder()
-                .shippingFee(base.add(weightFee).add(locationFee))
+                .shippingFee(base.add(weightFee).add(BigDecimal.valueOf(locationFee)))
                 .currency("VND")
-                .estimatedDays(2)
+                .estimatedDays(days)
+                .providerCode(code == null ? "GHN" : code)
+                .baseFee(base)
+                .weightFee(weightFee)
+                .locationFee(BigDecimal.valueOf(locationFee))
                 .build();
+    }
+
+    private static String normalize(String value) {
+        if (value == null) {
+            return "";
+        }
+        String stripped = Normalizer.normalize(value, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .replace('đ', 'd').replace('Đ', 'D')
+                .toLowerCase(Locale.ROOT);
+        return stripped.replaceAll("[^a-z0-9]", "");
+    }
+
+    private static String normalizeDistrict(String district) {
+        return normalize(district)
+                .replaceFirst("^(quan|district|q)(?=\\d)", "")
+                .replaceFirst("^quan", "");
     }
 
     public List<ShippingProviderInfo> getProviders() {
@@ -56,6 +128,11 @@ public class ShippingService {
     }
 
     public ShipmentStatusResponse createShipment(String orderId, @Valid CreateShipmentRequest request) {
+        ShipmentRecord existing = shipmentRepository.findByOrderId(orderId).orElse(null);
+        if (existing != null && existing.getStatus() != ShipmentStatus.CANCELED) {
+            // One shipment per order: repeating the call returns it unchanged (keeps the tracking code)
+            return ShipmentStatusResponse.from(existing);
+        }
         String trackingCode = request.getTrackingCode() != null ? request.getTrackingCode() : "TRK-" + UUID.randomUUID();
         ShipmentRecord shipment = ShipmentRecord.builder()
                 .id(orderId)
@@ -121,6 +198,10 @@ public class ShippingService {
         private BigDecimal shippingFee;
         private String currency;
         private Integer estimatedDays;
+        private String providerCode;
+        private BigDecimal baseFee;
+        private BigDecimal weightFee;
+        private BigDecimal locationFee;
     }
 
     @Data

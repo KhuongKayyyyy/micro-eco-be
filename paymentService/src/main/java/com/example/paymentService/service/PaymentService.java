@@ -1,11 +1,13 @@
 package com.example.paymentService.service;
 
+import com.example.paymentService.client.OrderClient;
 import com.example.paymentService.entity.PaymentIntentRecord;
 import com.example.paymentService.entity.PaymentIntentStatus;
 import com.example.paymentService.entity.PaymentRecord;
 import com.example.paymentService.entity.PaymentStatus;
 import com.example.paymentService.repository.PaymentIntentRepository;
 import com.example.paymentService.repository.PaymentRepository;
+import com.example.shared.exception.ConflictException;
 import com.example.shared.exception.NotFoundException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -31,6 +33,7 @@ public class PaymentService {
 
     private final PaymentIntentRepository paymentIntentRepository;
     private final PaymentRepository paymentRepository;
+    private final OrderClient orderClient;
 
     public PaymentIntentResponse createIntent(String idempotencyKey, @Valid CreatePaymentIntentRequest request) {
         return paymentIntentRepository.findByIdempotencyKey(idempotencyKey)
@@ -40,13 +43,38 @@ public class PaymentService {
 
     public PaymentResponse confirmIntent(String paymentIntentId) {
         PaymentIntentRecord intent = findIntent(paymentIntentId);
-        intent.setStatus(PaymentIntentStatus.CONFIRMED);
-        intent.setUpdatedAt(LocalDateTime.now());
-        paymentIntentRepository.save(intent);
-        PaymentRecord payment = createPaymentFromIntent(intent);
-        payment.setStatus(PaymentStatus.AUTHORIZED);
-        log.info("Confirming payment intent {} and creating payment {}", paymentIntentId, payment.getId());
-        return PaymentResponse.from(paymentRepository.save(payment));
+        if (intent.getStatus() == PaymentIntentStatus.CANCELED) {
+            throw new ConflictException("Payment intent " + paymentIntentId + " was canceled");
+        }
+        PaymentRecord payment;
+        if (intent.getStatus() == PaymentIntentStatus.CONFIRMED) {
+            payment = findByOrderId(intent.getOrderId());
+        } else {
+            try {
+                intent.setStatus(PaymentIntentStatus.CONFIRMED);
+                intent.setUpdatedAt(LocalDateTime.now());
+                paymentIntentRepository.save(intent);
+                payment = createPaymentFromIntent(intent);
+                payment.setStatus(PaymentStatus.PAID);
+                payment = paymentRepository.save(payment);
+            } catch (RuntimeException e) {
+                log.error("Payment intent {} could not be processed: {}", paymentIntentId, e.getMessage());
+                notifyOrderQuietly(intent.getOrderId(), "FAILED");
+                throw e;
+            }
+        }
+        log.info("Confirmed payment intent {} with payment {}", paymentIntentId, payment.getId());
+        // A failure here surfaces as 502; retrying the confirm is safe because it is idempotent
+        orderClient.updatePaymentStatus(intent.getOrderId(), new OrderClient.PaymentStatusUpdate("PAID"));
+        return PaymentResponse.from(payment);
+    }
+
+    private void notifyOrderQuietly(String orderId, String status) {
+        try {
+            orderClient.updatePaymentStatus(orderId, new OrderClient.PaymentStatusUpdate(status));
+        } catch (RuntimeException e) {
+            log.warn("Could not notify order {} about payment status {}: {}", orderId, status, e.getMessage());
+        }
     }
 
     public PaymentResponse getPayment(String paymentId) {

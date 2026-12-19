@@ -26,9 +26,11 @@ public class PaymentController {
         return paymentService.createIntent(idempotencyKey, request);
     }
 
-    @Operation(summary = "Confirm a payment intent", description = "Confirms the intent and creates an AUTHORIZED payment.", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Confirm a payment intent", description = "Confirms the intent, records a PAID payment and sets the order paymentStatus to PAID (which confirms the stock reservation). Idempotent: confirming an already confirmed intent returns the same payment and re-notifies the order. If the payment cannot be processed the order paymentStatus is set to FAILED.", security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
     @ApiResponse(responseCode = "404", description = "Payment intent not found")
+    @ApiResponse(responseCode = "409", description = "Payment intent was canceled")
+    @ApiResponse(responseCode = "502", description = "The order service could not be updated; the call can be retried safely")
     @PostMapping("/api/v1/payments/intents/{paymentIntentId}/confirm")
     public PaymentResponse confirmIntent(@Parameter(description = "Payment intent id") @PathVariable String paymentIntentId) {
         return paymentService.confirmIntent(paymentIntentId);

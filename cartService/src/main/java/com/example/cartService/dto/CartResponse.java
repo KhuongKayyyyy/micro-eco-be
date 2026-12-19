@@ -33,5 +33,7 @@ public class CartResponse {
         private BigDecimal lineTotal;
         private Boolean selected;
         private Boolean inStock;
+        /** Units currently available in inventory; null when the inventory service is unavailable. */
+        private Integer availableQuantity;
     }
 }

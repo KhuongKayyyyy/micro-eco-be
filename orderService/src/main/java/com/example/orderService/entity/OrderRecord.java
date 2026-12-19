@@ -34,6 +34,9 @@ public class OrderRecord {
     private ShippingStatus shippingStatus;
     private String idempotencyKey;
     private String reservationId;
+    private String note;
+    private String shippingProvider;
+    private String trackingCode;
     private List<OrderTimelineEvent> timeline;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

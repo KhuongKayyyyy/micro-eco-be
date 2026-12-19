@@ -36,5 +36,9 @@ public class CheckoutPreviewResponse {
         private String fullName;
         private String phone;
         private String fullAddress;
+        private String line1;
+        private String ward;
+        private String district;
+        private String city;
     }
 }

@@ -18,4 +18,8 @@ public class OrderItemRecord {
     private Integer quantity;
     private BigDecimal unitPrice;
     private BigDecimal lineTotal;
+    /** SKU image copied from the product snapshot at checkout. */
+    private String thumbnail;
+    /** Human readable variant, e.g. "256GB / Black", copied from the product snapshot at checkout. */
+    private String variantLabel;
 }

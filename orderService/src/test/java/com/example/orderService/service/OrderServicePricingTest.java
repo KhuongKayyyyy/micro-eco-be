@@ -34,7 +34,9 @@ class OrderServicePricingTest {
         orderRepository = mock(OrderRepository.class);
         productClient = mock(ProductClient.class);
         inventoryClient = mock(InventoryClient.class);
-        orderService = new OrderService(orderRepository, productClient, inventoryClient);
+        orderService = new OrderService(orderRepository, productClient, inventoryClient,
+                mock(com.example.orderService.client.CartClient.class),
+                mock(com.example.orderService.client.ShippingClient.class));
         when(orderRepository.findByIdempotencyKey("key-1")).thenReturn(Optional.empty());
         when(orderRepository.save(any(OrderRecord.class))).thenAnswer(inv -> inv.getArgument(0));
 

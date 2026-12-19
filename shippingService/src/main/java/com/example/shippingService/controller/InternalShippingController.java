@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 public class InternalShippingController {
     private final ShippingService shippingService;
 
-    @Operation(summary = "Create a shipment for an order", description = "Service-to-service only; blocked by the API gateway. Creates a shipment with status CREATED. A tracking code is generated when not provided.")
+    @Operation(summary = "Create a shipment for an order", description = "Service-to-service only; blocked by the API gateway. Creates a shipment with status CREATED. A tracking code is generated when not provided. Idempotent per order: if an active shipment already exists it is returned unchanged.")
     @ApiResponse(responseCode = "400", description = "Validation failed")
     @PostMapping("/internal/v1/shipping/orders/{orderId}/create-shipment")
     public ShipmentStatusResponse createShipment(@Parameter(description = "Order id") @PathVariable String orderId,

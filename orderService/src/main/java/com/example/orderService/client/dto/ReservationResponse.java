@@ -18,5 +18,6 @@ public class ReservationResponse {
         private Integer quantity;
         private Boolean success;
         private String failureReason;
+        private Integer availableQuantity;
     }
 }

@@ -72,7 +72,8 @@ public class InventoryServiceImpl implements InventoryService {
                 allSuccess = false;
             } else if (inventory.getAvailableQuantity() < item.getQuantity()) {
                 reservedItemBuilder.success(false)
-                        .failureReason("Insufficient stock. Available: " + inventory.getAvailableQuantity());
+                        .failureReason("Insufficient stock. Available: " + inventory.getAvailableQuantity())
+                        .availableQuantity(inventory.getAvailableQuantity());
                 allSuccess = false;
             } else {
                 // Reserve the stock

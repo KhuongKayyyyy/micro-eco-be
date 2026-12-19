@@ -1,10 +1,15 @@
 package com.example.orderService.service;
 
+import com.example.orderService.client.CartClient;
 import com.example.orderService.client.InventoryClient;
 import com.example.orderService.client.ProductClient;
+import com.example.orderService.client.ShippingClient;
+import com.example.orderService.client.dto.CreateShipmentRequest;
 import com.example.orderService.client.dto.ProductSnapshot;
+import com.example.orderService.client.dto.RemovePurchasedRequest;
 import com.example.orderService.client.dto.ReservationRequest;
 import com.example.orderService.client.dto.ReservationResponse;
+import com.example.orderService.client.dto.ShipmentResponse;
 import com.example.orderService.entity.OrderItemRecord;
 import com.example.orderService.entity.OrderRecord;
 import com.example.orderService.entity.OrderStatus;
@@ -12,6 +17,7 @@ import com.example.orderService.entity.OrderTimelineEvent;
 import com.example.orderService.entity.PaymentStatus;
 import com.example.orderService.entity.ShippingStatus;
 import com.example.orderService.repository.OrderRepository;
+import com.example.shared.exception.ConflictException;
 import com.example.shared.exception.ForbiddenException;
 import com.example.shared.exception.InsufficientResourceException;
 import com.example.shared.exception.NotFoundException;
@@ -20,11 +26,16 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -32,19 +43,27 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 @RequiredArgsConstructor
 public class OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+    private static final String INVALID_ORDER_STATE = "INVALID_ORDER_STATE";
+    private static final String DEFAULT_SHIPPING_PROVIDER = "GHN";
+    private static final Map<String, String> SERVICE_LEVELS = Map.of("GHN", "STANDARD", "GHTK", "ECONOMY", "VNP", "EXPRESS");
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final OrderRepository orderRepository;
     private final ProductClient productClient;
     private final InventoryClient inventoryClient;
+    private final CartClient cartClient;
+    private final ShippingClient shippingClient;
 
     public CheckoutResponse checkout(String userId, String idempotencyKey, @Valid CheckoutRequest request) {
         return orderRepository.findByIdempotencyKey(idempotencyKey)
@@ -52,10 +71,30 @@ public class OrderService {
                 .orElseGet(() -> createCheckout(userId, idempotencyKey, request));
     }
 
+    /** Plain list, newest first. */
     public List<OrderSummaryResponse> listOrders(String userId) {
-        return orderRepository.findByUserId(userId).stream()
+        return orderRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
                 .map(OrderSummaryResponse::from)
                 .toList();
+    }
+
+    /** Page of the same summaries, newest first. */
+    public OrderPageResponse listOrdersPaged(String userId, int page, int size) {
+        if (page < 0) {
+            throw new ValidationException("page must be 0 or greater");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new ValidationException("size must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        Page<OrderRecord> result = orderRepository.findByUserId(userId,
+                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")));
+        return OrderPageResponse.builder()
+                .content(result.getContent().stream().map(OrderSummaryResponse::from).toList())
+                .page(result.getNumber())
+                .size(result.getSize())
+                .totalElements(result.getTotalElements())
+                .totalPages(result.getTotalPages())
+                .build();
     }
 
     public OrderResponse getOrder(String userId, String orderId) {
@@ -64,12 +103,20 @@ public class OrderService {
         return OrderResponse.from(order);
     }
 
+    public PurchasedResponse hasPurchased(String userId, String productId) {
+        return new PurchasedResponse(orderRepository.existsByUserAndStatusAndProduct(
+                userId, OrderStatus.DELIVERED.name(), productId));
+    }
+
     public void cancelOrder(String userId, String orderId) {
         OrderRecord order = findOrder(orderId);
         ensureAccess(userId, order);
-        if (order.getStatus() != OrderStatus.CANCELED) {
-            releaseReservationIfHeld(order);
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT && order.getStatus() != OrderStatus.PAID) {
+            throw new ConflictException(INVALID_ORDER_STATE,
+                    "Order cannot be canceled in status " + order.getStatus() + "; allowed only from PENDING_PAYMENT or PAID");
         }
+        releaseReservationIfHeld(order);
+        cancelShipmentQuietly(order);
         order.setStatus(OrderStatus.CANCELED);
         order.setUpdatedAt(LocalDateTime.now());
         appendTimeline(order, "CANCELED", "Order canceled by customer");
@@ -80,6 +127,10 @@ public class OrderService {
     public void confirmReceived(String userId, String orderId) {
         OrderRecord order = findOrder(orderId);
         ensureAccess(userId, order);
+        if (order.getStatus() != OrderStatus.SHIPPING) {
+            throw new ConflictException(INVALID_ORDER_STATE,
+                    "Receipt can be confirmed only from SHIPPING, current status is " + order.getStatus());
+        }
         order.setStatus(OrderStatus.DELIVERED);
         order.setShippingStatus(ShippingStatus.DELIVERED);
         order.setUpdatedAt(LocalDateTime.now());
@@ -87,6 +138,7 @@ public class OrderService {
         log.info("Confirming receipt for order {} by customer {}", orderId, userId);
         orderRepository.save(order);
     }
+
 
     public OrderTimelineResponse timeline(String userId, String orderId) {
         OrderRecord order = findOrder(orderId);
@@ -134,6 +186,9 @@ public class OrderService {
         OrderRecord order = findOrder(orderId);
         PaymentStatus previous = order.getPaymentStatus();
         PaymentStatus next = PaymentStatus.valueOf(request.getPaymentStatus().toUpperCase());
+        if (next == PaymentStatus.PAID && order.getStatus() == OrderStatus.CANCELED) {
+            throw new ConflictException(INVALID_ORDER_STATE, "Order is canceled and cannot be marked as paid");
+        }
         if (next == PaymentStatus.PAID && previous != PaymentStatus.PAID && order.getReservationId() != null) {
             inventoryClient.confirm(order.getReservationId());
         }
@@ -144,6 +199,9 @@ public class OrderService {
         order.setUpdatedAt(LocalDateTime.now());
         appendTimeline(order, order.getStatus().name(), "Payment status updated");
         log.info("Updating payment status for order {} to {}", orderId, order.getPaymentStatus());
+        if (next == PaymentStatus.PAID && !isCod(order)) {
+            createShipmentQuietly(order);
+        }
         return OrderResponse.from(orderRepository.save(order));
     }
 
@@ -179,6 +237,8 @@ public class OrderService {
         BigDecimal discount = request.getDiscount() != null ? request.getDiscount() : BigDecimal.ZERO;
 
         String orderId = UUID.randomUUID().toString();
+        String provider = request.getShippingProvider() != null && !request.getShippingProvider().isBlank()
+                ? request.getShippingProvider().trim().toUpperCase() : DEFAULT_SHIPPING_PROVIDER;
         String reservationId = reserveStock(orderId, items);
 
         OrderRecord order = OrderRecord.builder()
@@ -191,6 +251,8 @@ public class OrderService {
                 .total(subtotal.add(shippingFee).subtract(discount))
                 .shippingAddressId(request.getShippingAddressId())
                 .paymentMethod(request.getPaymentMethod())
+                .note(request.getNote())
+                .shippingProvider(provider)
                 .status(OrderStatus.PENDING_PAYMENT)
                 .paymentStatus(PaymentStatus.PENDING)
                 .shippingStatus(ShippingStatus.NOT_CREATED)
@@ -202,11 +264,69 @@ public class OrderService {
                 .build();
         appendTimeline(order, "PENDING_PAYMENT", "Checkout created");
         log.info("Creating checkout order {} for user {}", order.getId(), userId);
+        OrderRecord saved;
         try {
-            return CheckoutResponse.from(orderRepository.save(order));
+            saved = orderRepository.save(order);
         } catch (RuntimeException e) {
             releaseQuietly(reservationId);
             throw e;
+        }
+        if (isCod(saved)) {
+            createShipmentQuietly(saved);
+            saved = orderRepository.save(saved);
+        }
+        clearPurchasedCartLines(userId, saved);
+        return CheckoutResponse.from(saved);
+    }
+
+    private static boolean isCod(OrderRecord order) {
+        return "COD".equalsIgnoreCase(order.getPaymentMethod());
+    }
+
+    /** Best effort: a shipment failure never fails the order. */
+    private void createShipmentQuietly(OrderRecord order) {
+        if (order.getTrackingCode() != null) {
+            return;
+        }
+        String provider = order.getShippingProvider() != null ? order.getShippingProvider() : DEFAULT_SHIPPING_PROVIDER;
+        try {
+            ShipmentResponse shipment = shippingClient.createShipment(order.getId(), CreateShipmentRequest.builder()
+                    .provider(provider)
+                    .serviceLevel(SERVICE_LEVELS.getOrDefault(provider, "STANDARD"))
+                    .shippingFee(order.getShippingFee())
+                    .codAmount(isCod(order) ? order.getTotal() : BigDecimal.ZERO)
+                    .build());
+            if (shipment != null && shipment.getTrackingCode() != null) {
+                order.setTrackingCode(shipment.getTrackingCode());
+                order.setShippingProvider(shipment.getProvider() != null ? shipment.getProvider() : provider);
+                order.setShippingStatus(ShippingStatus.CREATED);
+                appendTimeline(order, order.getStatus().name(), "Shipment created");
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not create shipment for order {}: {}", order.getId(), e.getMessage());
+        }
+    }
+
+    private void cancelShipmentQuietly(OrderRecord order) {
+        if (order.getTrackingCode() == null) {
+            return;
+        }
+        try {
+            shippingClient.cancelShipment(order.getId());
+            order.setShippingStatus(ShippingStatus.CANCELED);
+        } catch (RuntimeException e) {
+            log.warn("Could not cancel shipment for order {}: {}", order.getId(), e.getMessage());
+        }
+    }
+
+    /** Best effort: removes the purchased lines from the user's cart. */
+    private void clearPurchasedCartLines(String userId, OrderRecord order) {
+        try {
+            cartClient.removePurchased(userId, new RemovePurchasedRequest(
+                    order.getItems().stream().map(OrderItemRecord::getSku).toList()));
+        } catch (RuntimeException e) {
+            log.warn("Could not clear purchased lines from cart of user {} after order {}: {}",
+                    userId, order.getId(), e.getMessage());
         }
     }
 
@@ -219,10 +339,15 @@ public class OrderService {
         if (snapshot.getSalePrice() == null) {
             throw new ValidationException("SKU " + item.getSku() + " has no price");
         }
+        String variantLabel = Stream.of(snapshot.getConfigName(), snapshot.getColor())
+                .filter(s -> s != null && !s.isBlank())
+                .collect(Collectors.joining(" / "));
         return OrderItemRecord.builder()
                 .productId(item.getProductId())
                 .sku(snapshot.getSku() != null ? snapshot.getSku() : item.getSku())
                 .productName(snapshot.getName())
+                .thumbnail(snapshot.getThumbnail())
+                .variantLabel(variantLabel.isEmpty() ? null : variantLabel)
                 .quantity(item.getQuantity())
                 .unitPrice(snapshot.getSalePrice())
                 .lineTotal(snapshot.getSalePrice().multiply(BigDecimal.valueOf(item.getQuantity())))
@@ -243,11 +368,16 @@ public class OrderService {
         if (!"SUCCESS".equals(reservation.getStatus())) {
             // PARTIAL_FAILURE keeps the successful lines reserved, so give them back
             releaseQuietly(reservation.getReservationId());
-            String failures = reservation.getItems() == null ? "" : reservation.getItems().stream()
+            Map<String, Integer> requested = items.stream()
+                    .collect(Collectors.toMap(OrderItemRecord::getSku, OrderItemRecord::getQuantity, Integer::sum));
+            List<StockShortage> shortages = reservation.getItems() == null ? List.of() : reservation.getItems().stream()
                     .filter(i -> !Boolean.TRUE.equals(i.getSuccess()))
-                    .map(i -> i.getSku() + " (" + i.getFailureReason() + ")")
-                    .collect(Collectors.joining(", "));
-            throw new InsufficientResourceException("Insufficient stock for SKUs: " + failures);
+                    .map(i -> new StockShortage(i.getSku(),
+                            requested.getOrDefault(i.getSku(), i.getQuantity() != null ? i.getQuantity() : 0),
+                            i.getAvailableQuantity() != null ? i.getAvailableQuantity() : 0))
+                    .toList();
+            String failures = shortages.stream().map(StockShortage::getSku).collect(Collectors.joining(", "));
+            throw new InsufficientResourceException("Insufficient stock for SKUs: " + failures, shortages);
         }
         return reservation.getReservationId();
     }
@@ -305,6 +435,34 @@ public class OrderService {
         private String paymentMethod;
         private BigDecimal shippingFee;
         private BigDecimal discount;
+        @Size(max = 500)
+        private String note;
+        /** Optional carrier code (GHN, GHTK, VNP); defaults to GHN. */
+        private String shippingProvider;
+    }
+
+    @Data
+    @AllArgsConstructor
+    public static class StockShortage {
+        private String sku;
+        private int requested;
+        private int available;
+    }
+
+    @Data
+    @AllArgsConstructor
+    public static class PurchasedResponse {
+        private boolean purchased;
+    }
+
+    @Data
+    @Builder
+    public static class OrderPageResponse {
+        private List<OrderSummaryResponse> content;
+        private int page;
+        private int size;
+        private long totalElements;
+        private int totalPages;
     }
 
     @Data
@@ -335,6 +493,7 @@ public class OrderService {
         private BigDecimal discount;
         private String paymentStatus;
         private String shippingStatus;
+        private String note;
 
         private static CheckoutResponse from(OrderRecord order) {
             return CheckoutResponse.builder()
@@ -346,6 +505,7 @@ public class OrderService {
                     .discount(order.getDiscount())
                     .paymentStatus(order.getPaymentStatus().name())
                     .shippingStatus(order.getShippingStatus().name())
+                    .note(order.getNote())
                     .build();
         }
     }
@@ -365,6 +525,11 @@ public class OrderService {
         private String status;
         private String paymentStatus;
         private String shippingStatus;
+        private String note;
+        private String trackingCode;
+        private String shippingProvider;
+        private LocalDateTime createdAt;
+        private LocalDateTime updatedAt;
         private List<TimelineEventResponse> timeline;
 
         private static OrderResponse from(OrderRecord order) {
@@ -381,9 +546,23 @@ public class OrderService {
                     .status(order.getStatus().name())
                     .paymentStatus(order.getPaymentStatus().name())
                     .shippingStatus(order.getShippingStatus().name())
+                    .note(order.getNote())
+                    .trackingCode(order.getTrackingCode())
+                    .shippingProvider(order.getShippingProvider())
+                    .createdAt(order.getCreatedAt())
+                    .updatedAt(order.getUpdatedAt())
                     .timeline(order.getTimeline().stream().map(OrderService::toTimelineEventResponse).toList())
                     .build();
         }
+    }
+
+    @Data
+    @Builder
+    public static class FirstItemResponse {
+        private String productId;
+        private String sku;
+        private String productName;
+        private String thumbnail;
     }
 
     @Data
@@ -394,14 +573,28 @@ public class OrderService {
         private BigDecimal total;
         private String paymentStatus;
         private String shippingStatus;
+        private LocalDateTime createdAt;
+        /** Total units across all lines. */
+        private int itemCount;
+        private FirstItemResponse firstItem;
 
         private static OrderSummaryResponse from(OrderRecord order) {
+            List<OrderItemRecord> items = order.getItems() == null ? List.of() : order.getItems();
+            OrderItemRecord first = items.isEmpty() ? null : items.get(0);
             return OrderSummaryResponse.builder()
                     .id(order.getId())
                     .status(order.getStatus().name())
                     .total(order.getTotal())
                     .paymentStatus(order.getPaymentStatus().name())
                     .shippingStatus(order.getShippingStatus().name())
+                    .createdAt(order.getCreatedAt())
+                    .itemCount(items.stream().mapToInt(i -> i.getQuantity() == null ? 0 : i.getQuantity()).sum())
+                    .firstItem(first == null ? null : FirstItemResponse.builder()
+                            .productId(first.getProductId())
+                            .sku(first.getSku())
+                            .productName(first.getProductName())
+                            .thumbnail(first.getThumbnail())
+                            .build())
                     .build();
         }
     }
