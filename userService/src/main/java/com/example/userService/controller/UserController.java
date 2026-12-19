@@ -8,8 +8,10 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.groups.Default;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -98,7 +100,7 @@ public class UserController {
         return userService.getMe(userId);
     }
 
-    @Operation(summary = "Update my profile", description = "Updates profile fields of the signed-in user.", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Update my profile", description = "Updates profile fields of the signed-in user. When present, email must be a valid email address and phone a valid Vietnamese phone number (0xxxxxxxxx or +84xxxxxxxxx); failures return VALIDATION_ERROR with fieldErrors.", security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponse(responseCode = "400", description = "Validation failed")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
     @ApiResponse(responseCode = "404", description = "User not found")
@@ -109,7 +111,7 @@ public class UserController {
         return userService.updateMe(userId, request);
     }
 
-    @Operation(summary = "Update my avatar", description = "Sets the avatar URL of the signed-in user.", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Update my avatar", description = "Sets the avatar URL of the signed-in user. The URL must be http(s).", security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponse(responseCode = "400", description = "Validation failed")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
     @ApiResponse(responseCode = "404", description = "User not found")
@@ -119,7 +121,17 @@ public class UserController {
         return userService.updateAvatar(userId, request);
     }
 
-    @Operation(summary = "Change my password", description = "Changes the password of the signed-in user. The current password must be correct; all refresh tokens of the user are revoked.", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Remove my avatar", description = "Clears the avatar URL of the signed-in user.", security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponse(responseCode = "204", description = "Avatar removed")
+    @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
+    @ApiResponse(responseCode = "404", description = "User not found")
+    @DeleteMapping("/api/v1/users/me/avatar")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeAvatar(@Parameter(description = "Id of the signed-in user, set by the API gateway from the access token") @RequestHeader("X-User-Id") String userId) {
+        userService.removeAvatar(userId);
+    }
+
+    @Operation(summary = "Change my password", description = "Changes the password of the signed-in user. The current password must be correct and the new password must have at least 8 characters with a letter and a digit. On success ALL refresh tokens of the user are revoked, so every other session is signed out once its access token expires (15 minutes); the client should log in again to get a new refresh token.", security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponse(responseCode = "204", description = "Password changed")
     @ApiResponse(responseCode = "400", description = "Validation failed or current password is invalid")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
@@ -139,7 +151,7 @@ public class UserController {
         return userService.getAddresses(userId);
     }
 
-    @Operation(summary = "Add an address", description = "Adds a new address for the signed-in user.", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Add an address", description = "Adds a new address. recipientName, phone (Vietnamese format), line1 and city are required. type is HOME (default), OFFICE or OTHER. The first address, or one with defaultAddress=true, becomes the single default.", security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponse(responseCode = "201", description = "Address created")
     @ApiResponse(responseCode = "400", description = "Validation failed")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
@@ -147,11 +159,11 @@ public class UserController {
     @PostMapping("/api/v1/users/me/addresses")
     @ResponseStatus(HttpStatus.CREATED)
     public AddressResponse addAddress(@Parameter(description = "Id of the signed-in user, set by the API gateway from the access token") @RequestHeader("X-User-Id") String userId,
-                                      @RequestBody @Valid AddressRequest request) {
+                                      @RequestBody @Validated({Default.class, OnCreate.class}) AddressRequest request) {
         return userService.addAddress(userId, request);
     }
 
-    @Operation(summary = "Update an address", description = "Updates an address owned by the signed-in user.", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Update an address", description = "Partial update of an address owned by the signed-in user; provided fields are validated. defaultAddress=true makes it the only default. defaultAddress=false on the current default is rejected with 400: set another address as default instead.", security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponse(responseCode = "400", description = "Validation failed")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
     @ApiResponse(responseCode = "404", description = "User or address not found")

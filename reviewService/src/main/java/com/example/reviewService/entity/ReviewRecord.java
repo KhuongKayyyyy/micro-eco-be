@@ -35,8 +35,18 @@ public class ReviewRecord {
     @Builder.Default
     private List<String> images = new ArrayList<>();
 
+    /** Display name of the author, captured at creation; null on legacy documents. */
+    private String authorName;
+
     private Integer helpfulCount;
     private Integer reportCount;
+
+    @Builder.Default
+    private List<String> helpfulVoterIds = new ArrayList<>();
+
+    @Builder.Default
+    private List<ReviewReport> reports = new ArrayList<>();
+
     private ReviewStatus status;
     private Boolean verifiedPurchase;
     private LocalDateTime createdAt;

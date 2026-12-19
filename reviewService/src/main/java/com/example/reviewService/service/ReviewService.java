@@ -1,50 +1,78 @@
 package com.example.reviewService.service;
 
+import com.example.reviewService.client.OrderClient;
+import com.example.reviewService.client.UserClient;
+import com.example.reviewService.entity.ReportReason;
 import com.example.reviewService.entity.ReviewRecord;
+import com.example.reviewService.entity.ReviewReport;
 import com.example.reviewService.entity.ReviewStatus;
 import com.example.reviewService.repository.ReviewRecordRepository;
+import com.example.shared.exception.ConflictException;
 import com.example.shared.exception.ForbiddenException;
 import com.example.shared.exception.NotFoundException;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Builder;
 import lombok.Data;
-import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class ReviewService {
 
     private static final Logger log = LoggerFactory.getLogger(ReviewService.class);
+    static final String DEFAULT_AUTHOR_NAME = "Customer";
+    static final String CONTENT_REGEX = "^$|^[\\s\\S]{15,2000}$";
+    static final String HTTP_URL_REGEX = "^https?://\\S+$";
 
     private final ReviewRecordRepository reviewRepository;
+    private final OrderClient orderClient;
+    private final UserClient userClient;
+    private final int reportHideThreshold;
+
+    public ReviewService(ReviewRecordRepository reviewRepository,
+                         OrderClient orderClient,
+                         UserClient userClient,
+                         @Value("${reviews.report-hide-threshold:3}") int reportHideThreshold) {
+        this.reviewRepository = reviewRepository;
+        this.orderClient = orderClient;
+        this.userClient = userClient;
+        this.reportHideThreshold = reportHideThreshold;
+    }
 
     public ReviewResponse create(@Valid CreateReviewRequest request, String userId) {
+        if (reviewRepository.existsByProductIdAndUserId(request.getProductId(), userId)) {
+            throw new ConflictException("You have already reviewed this product");
+        }
         ReviewRecord review = ReviewRecord.builder()
                 .id(UUID.randomUUID().toString())
                 .productId(request.getProductId())
                 .userId(userId)
+                .authorName(resolveAuthorName(userId))
                 .rating(request.getRating())
                 .title(request.getTitle())
                 .content(request.getContent())
                 .images(request.getImages() != null ? new ArrayList<>(request.getImages()) : new ArrayList<>())
                 .helpfulCount(0)
                 .reportCount(0)
-                .verifiedPurchase(Boolean.TRUE.equals(request.getVerifiedPurchase()))
-                .status(ReviewStatus.PENDING)
+                .verifiedPurchase(isPurchased(userId, request.getProductId()))
+                .status(ReviewStatus.APPROVED)
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
                 .build();
@@ -79,24 +107,82 @@ public class ReviewService {
         reviewRepository.deleteById(reviewId);
     }
 
-    public List<ReviewResponse> getProductReviews(String productId) {
-        return reviewRepository.findByProductId(productId).stream()
-                .filter(review -> review.getStatus() != ReviewStatus.REJECTED)
+    public List<ReviewResponse> getProductReviews(String productId, String viewerId, Integer rating, Boolean withImages) {
+        return filterVisible(productId, viewerId, rating, withImages).stream()
                 .map(ReviewResponse::from)
                 .toList();
     }
 
-    public ReviewResponse voteHelpful(String reviewId) {
+    public ReviewPageResponse getProductReviewsPage(String productId, String viewerId, Integer rating,
+                                                    Boolean withImages, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        List<ReviewRecord> all = filterVisible(productId, viewerId, rating, withImages);
+        long total = all.size();
+        long from = (long) safePage * safeSize;
+        List<ReviewResponse> items = from >= total
+                ? List.of()
+                : all.subList((int) from, (int) Math.min(from + safeSize, total)).stream().map(ReviewResponse::from).toList();
+        int totalPages = (int) ((total + safeSize - 1) / safeSize);
+        return ReviewPageResponse.builder()
+                .items(items)
+                .page(safePage)
+                .size(safeSize)
+                .totalElements(total)
+                .totalPages(totalPages)
+                .hasNext(safePage + 1 < totalPages)
+                .build();
+    }
+
+    private List<ReviewRecord> filterVisible(String productId, String viewerId, Integer rating, Boolean withImages) {
+        return reviewRepository.findByProductId(productId).stream()
+                .filter(review -> review.getStatus() == ReviewStatus.APPROVED
+                        || (viewerId != null && viewerId.equals(review.getUserId())))
+                .filter(review -> rating == null || rating.equals(review.getRating()))
+                .filter(review -> !Boolean.TRUE.equals(withImages)
+                        || (review.getImages() != null && !review.getImages().isEmpty()))
+                .sorted(Comparator.comparing(ReviewRecord::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+    }
+
+    /** Idempotent: a second vote by the same user returns the current state without counting again. */
+    public ReviewResponse voteHelpful(String reviewId, String userId) {
         ReviewRecord review = find(reviewId);
-        review.setHelpfulCount(review.getHelpfulCount() + 1);
+        if (review.getHelpfulVoterIds() == null) {
+            review.setHelpfulVoterIds(new ArrayList<>());
+        }
+        if (review.getHelpfulVoterIds().contains(userId)) {
+            return ReviewResponse.from(review);
+        }
+        review.getHelpfulVoterIds().add(userId);
+        review.setHelpfulCount((review.getHelpfulCount() == null ? 0 : review.getHelpfulCount()) + 1);
         review.setUpdatedAt(LocalDateTime.now());
         return ReviewResponse.from(reviewRepository.save(review));
     }
 
-    public ReviewResponse report(String reviewId) {
+    /**
+     * Idempotent per reporter. Once the number of distinct reporters reaches the configured
+     * threshold, an APPROVED/PENDING review becomes REPORTED and is no longer public.
+     */
+    public ReviewResponse report(String reviewId, String userId, ReportReviewRequest request) {
         ReviewRecord review = find(reviewId);
-        review.setReportCount(review.getReportCount() + 1);
-        review.setStatus(ReviewStatus.REPORTED);
+        if (review.getReports() == null) {
+            review.setReports(new ArrayList<>());
+        }
+        if (review.getReports().stream().anyMatch(item -> userId.equals(item.getUserId()))) {
+            return ReviewResponse.from(review);
+        }
+        review.getReports().add(ReviewReport.builder()
+                .userId(userId)
+                .reason(request != null && request.getReason() != null ? request.getReason() : ReportReason.OTHER)
+                .text(request != null ? request.getText() : null)
+                .createdAt(LocalDateTime.now())
+                .build());
+        review.setReportCount((review.getReportCount() == null ? 0 : review.getReportCount()) + 1);
+        if (review.getReports().size() >= reportHideThreshold
+                && (review.getStatus() == ReviewStatus.APPROVED || review.getStatus() == ReviewStatus.PENDING)) {
+            review.setStatus(ReviewStatus.REPORTED);
+        }
         review.setUpdatedAt(LocalDateTime.now());
         log.info("Reporting review {}", reviewId);
         return ReviewResponse.from(reviewRepository.save(review));
@@ -123,7 +209,9 @@ public class ReviewService {
     }
 
     public RatingSummaryResponse ratingSummary(String productId) {
-        List<ReviewRecord> productReviews = reviewRepository.findByProductId(productId);
+        List<ReviewRecord> productReviews = reviewRepository.findByProductId(productId).stream()
+                .filter(review -> review.getStatus() == ReviewStatus.APPROVED)
+                .toList();
         double average = productReviews.isEmpty()
                 ? 0
                 : productReviews.stream().mapToInt(ReviewRecord::getRating).average().orElse(0);
@@ -141,12 +229,34 @@ public class ReviewService {
     }
 
     public VerifyPurchaseResponse verifyPurchase(@Valid VerifyPurchaseRequest request) {
-        boolean verified = reviewRepository.existsByProductIdAndUserId(request.getProductId(), request.getUserId());
+        boolean verified = isPurchased(request.getUserId(), request.getProductId());
         return VerifyPurchaseResponse.builder()
                 .userId(request.getUserId())
                 .productId(request.getProductId())
                 .verified(verified)
                 .build();
+    }
+
+    private boolean isPurchased(String userId, String productId) {
+        try {
+            OrderClient.PurchasedResponse response = orderClient.hasPurchased(userId, productId);
+            return response != null && response.isPurchased();
+        } catch (Exception e) {
+            log.warn("Purchase check failed for product {} and user {}: {}", productId, userId, e.getMessage());
+            return false;
+        }
+    }
+
+    private String resolveAuthorName(String userId) {
+        try {
+            UserClient.UserSummary summary = userClient.getSummary(userId);
+            if (summary != null && summary.getFullName() != null && !summary.getFullName().isBlank()) {
+                return summary.getFullName().trim();
+            }
+        } catch (Exception e) {
+            log.warn("Author name lookup failed for user {}: {}", userId, e.getMessage());
+        }
+        return DEFAULT_AUTHOR_NAME;
     }
 
     private ReviewRecord find(String reviewId) {
@@ -169,9 +279,10 @@ public class ReviewService {
         @Max(5)
         private Integer rating;
         private String title;
+        @Pattern(regexp = CONTENT_REGEX, message = "must be empty or between 15 and 2000 characters")
         private String content;
-        private List<String> images;
-        private Boolean verifiedPurchase;
+        @Size(max = 5, message = "must contain at most 5 images")
+        private List<@Pattern(regexp = HTTP_URL_REGEX, message = "must be an http(s) URL") String> images;
     }
 
     @Data
@@ -180,8 +291,29 @@ public class ReviewService {
         @Max(5)
         private Integer rating;
         private String title;
+        @Pattern(regexp = CONTENT_REGEX, message = "must be empty or between 15 and 2000 characters")
         private String content;
-        private List<String> images;
+        @Size(max = 5, message = "must contain at most 5 images")
+        private List<@Pattern(regexp = HTTP_URL_REGEX, message = "must be an http(s) URL") String> images;
+    }
+
+    @Data
+    public static class ReportReviewRequest {
+        @Schema(description = "SPAM, OFFENSIVE, INCORRECT or OTHER; defaults to OTHER")
+        private ReportReason reason;
+        @Size(max = 500)
+        private String text;
+    }
+
+    @Data
+    @Builder
+    public static class ReviewPageResponse {
+        private List<ReviewResponse> items;
+        private int page;
+        private int size;
+        private long totalElements;
+        private int totalPages;
+        private boolean hasNext;
     }
 
     @Data
@@ -190,6 +322,8 @@ public class ReviewService {
         private String id;
         private String productId;
         private String userId;
+        @Schema(description = "Author display name captured at creation; defaults to Customer")
+        private String authorName;
         private Integer rating;
         private String title;
         private String content;
@@ -206,6 +340,7 @@ public class ReviewService {
                     .id(review.getId())
                     .productId(review.getProductId())
                     .userId(review.getUserId())
+                    .authorName(review.getAuthorName() != null ? review.getAuthorName() : DEFAULT_AUTHOR_NAME)
                     .rating(review.getRating())
                     .title(review.getTitle())
                     .content(review.getContent())

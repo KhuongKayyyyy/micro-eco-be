@@ -20,11 +20,12 @@ import java.util.List;
 public class ReviewController {
     private final ReviewService reviewService;
 
-    @Operation(summary = "Create a review", description = "Creates a review for a product on behalf of the signed-in user. Rating must be between 1 and 5.")
+    @Operation(summary = "Create a review", description = "Creates a review on behalf of the signed-in user and publishes it immediately (status APPROVED). Rating 1-5; content empty or 15-2000 characters; at most 5 image URLs, each http(s). verifiedPurchase is decided by the server from order history. One review per user per product.")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponse(responseCode = "201", description = "Review created")
-    @ApiResponse(responseCode = "400", description = "Validation failed (e.g. rating outside 1-5, blank productId)")
+    @ApiResponse(responseCode = "400", description = "Validation failed (e.g. rating outside 1-5, blank productId, bad content length, too many or non-http images)")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
+    @ApiResponse(responseCode = "409", description = "The user already reviewed this product")
     @PostMapping("/api/v1/reviews")
     @ResponseStatus(HttpStatus.CREATED)
     public ReviewResponse create(@Parameter(description = "Id of the signed-in user, injected by the API gateway", required = true) @RequestHeader("X-User-Id") String userId,
@@ -58,28 +59,44 @@ public class ReviewController {
         reviewService.delete(reviewId, userId);
     }
 
-    @Operation(summary = "List reviews of a product", description = "Public. Returns the reviews of one product.")
+    @Operation(summary = "List reviews of a product", description = "Public. Returns APPROVED reviews of the product, newest first, plus the caller's own non-approved reviews when X-User-Id is sent. "
+            + "Filters: rating (1-5) and withImages=true. Without paged=true the full filtered list is returned (backward compatible; page and size are ignored). "
+            + "With paged=true a page object {items, page, size, totalElements, totalPages, hasNext} is returned using page (default 0) and size (default 10, max 100).")
     @GetMapping("/api/v1/products/{productId}/reviews")
-    public List<ReviewResponse> getByProduct(@Parameter(description = "Product id") @PathVariable String productId) {
-        return reviewService.getProductReviews(productId);
+    public Object getByProduct(@Parameter(description = "Product id") @PathVariable String productId,
+                               @Parameter(description = "Id of the signed-in user, if any; lets the caller see their own non-approved review") @RequestHeader(value = "X-User-Id", required = false) String userId,
+                               @Parameter(description = "Only reviews with this star rating (1-5)") @RequestParam(required = false) Integer rating,
+                               @Parameter(description = "When true, only reviews that have images") @RequestParam(required = false) Boolean withImages,
+                               @Parameter(description = "When true, return a page object instead of a plain list") @RequestParam(defaultValue = "false") boolean paged,
+                               @Parameter(description = "Zero-based page index (paged=true only)") @RequestParam(defaultValue = "0") int page,
+                               @Parameter(description = "Page size, default 10, max 100 (paged=true only)") @RequestParam(defaultValue = "10") int size) {
+        if (paged) {
+            return reviewService.getProductReviewsPage(productId, userId, rating, withImages, page, size);
+        }
+        return reviewService.getProductReviews(productId, userId, rating, withImages);
     }
 
-    @Operation(summary = "Vote a review as helpful", description = "Increments the helpful counter of a review.")
+    @Operation(summary = "Vote a review as helpful", description = "Counts one helpful vote per user. Idempotent: voting again returns 200 with the unchanged review.")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
     @ApiResponse(responseCode = "404", description = "Review not found")
     @PostMapping("/api/v1/reviews/{reviewId}/vote-helpful")
-    public ReviewResponse voteHelpful(@Parameter(description = "Review id") @PathVariable String reviewId) {
-        return reviewService.voteHelpful(reviewId);
+    public ReviewResponse voteHelpful(@Parameter(description = "Id of the signed-in user, injected by the API gateway", required = true) @RequestHeader("X-User-Id") String userId,
+                                      @Parameter(description = "Review id") @PathVariable String reviewId) {
+        return reviewService.voteHelpful(reviewId, userId);
     }
 
-    @Operation(summary = "Report a review", description = "Increments the report counter of a review so admins can moderate it.")
+    @Operation(summary = "Report a review", description = "Reports a review. Optional body {reason: SPAM|OFFENSIVE|INCORRECT|OTHER, text}. One report per user; reporting again returns 200 with the unchanged review. "
+            + "When 3 distinct users (reviews.report-hide-threshold) have reported it, the review becomes REPORTED and is hidden from public lists.")
     @SecurityRequirement(name = "bearerAuth")
+    @ApiResponse(responseCode = "400", description = "Validation failed (e.g. unknown reason)")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token")
     @ApiResponse(responseCode = "404", description = "Review not found")
     @PostMapping("/api/v1/reviews/{reviewId}/report")
-    public ReviewResponse report(@Parameter(description = "Review id") @PathVariable String reviewId) {
-        return reviewService.report(reviewId);
+    public ReviewResponse report(@Parameter(description = "Id of the signed-in user, injected by the API gateway", required = true) @RequestHeader("X-User-Id") String userId,
+                                 @Parameter(description = "Review id") @PathVariable String reviewId,
+                                 @RequestBody(required = false) @Valid ReportReviewRequest request) {
+        return reviewService.report(reviewId, userId, request);
     }
 
     @Operation(summary = "List all reviews (admin)", description = "ADMIN role required. Returns every review with moderation status and counters.")
@@ -112,14 +129,14 @@ public class ReviewController {
     }
 
     @Tag(name = "Internal - Review", description = "Service-to-service only. Blocked by the API gateway.")
-    @Operation(summary = "Rating summary of a product", description = "Service-to-service only, blocked by the API gateway. Average rating and review count of a product.")
+    @Operation(summary = "Rating summary of a product", description = "Service-to-service only, blocked by the API gateway. Average rating, review count and star histogram (breakdown {5: n, ..., 1: n}) over APPROVED reviews only.")
     @GetMapping("/internal/v1/reviews/products/{productId}/rating-summary")
     public RatingSummaryResponse ratingSummary(@Parameter(description = "Product id") @PathVariable String productId) {
         return reviewService.ratingSummary(productId);
     }
 
     @Tag(name = "Internal - Review", description = "Service-to-service only. Blocked by the API gateway.")
-    @Operation(summary = "Verify a purchase", description = "Service-to-service only, blocked by the API gateway. Checks whether a user bought a product.")
+    @Operation(summary = "Verify a purchase", description = "Service-to-service only, blocked by the API gateway. Checks via orderService whether the user purchased the product; false if orderService is unavailable.")
     @ApiResponse(responseCode = "400", description = "Validation failed (blank userId or productId)")
     @PostMapping("/internal/v1/reviews/verify-purchase")
     public VerifyPurchaseResponse verifyPurchase(@RequestBody @Valid VerifyPurchaseRequest request) {

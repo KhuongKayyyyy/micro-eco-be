@@ -21,4 +21,6 @@ public class Address {
     private String district;
     private String city;
     private boolean defaultAddress;
+    /** Null on legacy documents; treated as HOME when read. */
+    private AddressType type;
 }

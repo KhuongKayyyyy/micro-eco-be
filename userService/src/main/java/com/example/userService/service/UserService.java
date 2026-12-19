@@ -5,6 +5,7 @@ import com.example.shared.exception.NotFoundException;
 import com.example.shared.exception.UnauthorizedException;
 import com.example.shared.exception.ValidationException;
 import com.example.userService.entity.Address;
+import com.example.userService.entity.AddressType;
 import com.example.userService.entity.RefreshTokenRecord;
 import com.example.userService.entity.User;
 import com.example.userService.entity.UserStatus;
@@ -22,8 +23,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -38,6 +42,11 @@ public class UserService {
 
     private static final Logger log = LoggerFactory.getLogger(UserService.class);
     private static final String ROLE_USER = "USER";
+    static final String EMAIL_REGEX = "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$";
+    static final String VN_PHONE_REGEX = "^(0|\\+84)(3|5|7|8|9)\\d{8}$";
+    static final String HTTP_URL_REGEX = "^https?://\\S+$";
+    static final String PASSWORD_REGEX = "^(?=.*[A-Za-z])(?=.*\\d).{8,}$";
+    static final String NOT_BLANK_REGEX = "^(?!\\s*$).+";
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -173,6 +182,13 @@ public class UserService {
         return toMeResponse(userRepository.save(user));
     }
 
+    public void removeAvatar(String userId) {
+        User user = findUser(userId);
+        user.setAvatarUrl(null);
+        user.setUpdatedAt(LocalDateTime.now());
+        userRepository.save(user);
+    }
+
     public void changePassword(String userId, @Valid UpdatePasswordRequest request) {
         User user = findUser(userId);
         if (!passwordMatches(user.getPassword(), request.getCurrentPassword())) {
@@ -181,6 +197,8 @@ public class UserService {
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setUpdatedAt(LocalDateTime.now());
         userRepository.save(user);
+        revokeAllTokens(userId);
+        log.info("Password changed for user {}; all refresh tokens revoked", userId);
     }
 
     public List<AddressResponse> getAddresses(String userId) {
@@ -197,6 +215,7 @@ public class UserService {
                 .ward(request.getWard())
                 .district(request.getDistrict())
                 .city(request.getCity())
+                .type(request.getType() != null ? request.getType() : AddressType.HOME)
                 .defaultAddress(Boolean.TRUE.equals(request.getDefaultAddress()) || user.getAddresses().isEmpty())
                 .build();
         if (address.isDefaultAddress()) {
@@ -229,7 +248,13 @@ public class UserService {
         if (request.getCity() != null) {
             address.setCity(request.getCity());
         }
-        if (request.getDefaultAddress() != null && request.getDefaultAddress()) {
+        if (request.getType() != null) {
+            address.setType(request.getType());
+        }
+        if (Boolean.FALSE.equals(request.getDefaultAddress()) && address.isDefaultAddress()) {
+            throw new ValidationException("Cannot unset the default address; set another address as default instead");
+        }
+        if (Boolean.TRUE.equals(request.getDefaultAddress())) {
             user.getAddresses().forEach(item -> item.setDefaultAddress(false));
             address.setDefaultAddress(true);
         }
@@ -500,14 +525,18 @@ public class UserService {
 
     @Data
     public static class UpdateMeRequest {
+        @Email(regexp = EMAIL_REGEX, message = "must be a valid email address")
         private String email;
         private String fullName;
+        @Pattern(regexp = VN_PHONE_REGEX, message = "must be a valid Vietnamese phone number (e.g. 0912345678 or +84912345678)")
         private String phone;
     }
 
     @Data
     public static class UpdateAvatarRequest {
         @NotBlank
+        @Size(max = 2048)
+        @Pattern(regexp = HTTP_URL_REGEX, message = "must be an http(s) URL")
         private String avatarUrl;
     }
 
@@ -516,18 +545,33 @@ public class UserService {
         @NotBlank
         private String currentPassword;
         @NotBlank
+        @Pattern(regexp = PASSWORD_REGEX, message = "must be at least 8 characters and contain a letter and a digit")
         private String newPassword;
+    }
+
+    /** Validation group applied on address creation, where the core fields are required. */
+    public interface OnCreate {
     }
 
     @Data
     public static class AddressRequest {
+        @NotBlank(groups = OnCreate.class)
+        @Pattern(regexp = NOT_BLANK_REGEX, message = "must not be blank")
         private String recipientName;
+        @NotBlank(groups = OnCreate.class)
+        @Pattern(regexp = VN_PHONE_REGEX, message = "must be a valid Vietnamese phone number (e.g. 0912345678 or +84912345678)")
         private String phone;
+        @NotBlank(groups = OnCreate.class)
+        @Pattern(regexp = NOT_BLANK_REGEX, message = "must not be blank")
         private String line1;
         private String ward;
         private String district;
+        @NotBlank(groups = OnCreate.class)
+        @Pattern(regexp = NOT_BLANK_REGEX, message = "must not be blank")
         private String city;
         private Boolean defaultAddress;
+        @Schema(description = "HOME, OFFICE or OTHER; defaults to HOME on creation")
+        private AddressType type;
     }
 
     @Data
@@ -541,6 +585,7 @@ public class UserService {
         private String district;
         private String city;
         private Boolean defaultAddress;
+        private String type;
 
         private static AddressResponse from(Address address) {
             return AddressResponse.builder()
@@ -552,6 +597,7 @@ public class UserService {
                     .district(address.getDistrict())
                     .city(address.getCity())
                     .defaultAddress(address.isDefaultAddress())
+                    .type((address.getType() != null ? address.getType() : AddressType.HOME).name())
                     .build();
         }
     }
