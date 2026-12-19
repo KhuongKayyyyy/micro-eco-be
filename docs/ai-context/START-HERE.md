@@ -7,7 +7,7 @@
 ## What this repo is
 Java 17 / Spring Boot 3.5.14-SNAPSHOT e-commerce backend split into 11 independent Maven
 services + 1 shared library + an `api-gateway` (Spring Cloud Gateway, port 8000) + a Python data crawler. No parent/aggregator pom: build each module separately.
-Persistence = MongoDB (all services). Tracing = Micrometer + Zipkin. Inter-service HTTP = OpenFeign + Resilience4j (order, cart, product).
+Persistence = MongoDB (all services). Tracing = Micrometer + Zipkin. Inter-service HTTP = OpenFeign + Resilience4j (order, cart, product, payment, review).
 Clients call the gateway (`http://localhost:8000`); it validates the JWT and forwards `X-User-Id`/`X-User-Role`. Aggregated Swagger UI: `http://localhost:8000/swagger-ui.html`.
 Frontend counterpart: `../micro-eco-ui` (Flutter).
 

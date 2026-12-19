@@ -13,14 +13,14 @@ plus tracing (`management.zipkin...` -> http://localhost:9411/api/v2/spans, samp
 | Service | Port | Database | Extra |
 |---|---|---|---|
 | api-gateway | 8000 | none | `application.yml`: routes, CORS, rate limit, JWT, Swagger aggregation (see below) |
-| productService | 8080 | micro-eco | `clients.inventory.url`, `clients.review.url`, Feign circuit breaker defaults |
-| cartService | 8081 | micro-eco-cart | `clients.product.url=http://localhost:8080`, Feign circuit breaker defaults |
+| productService | 8080 | micro-eco | `clients.inventory.url`, `clients.review.url`, `clients.search.url=http://localhost:8088`, `search.index.batch-size=50` (reindex page size), Feign circuit breaker defaults |
+| cartService | 8081 | micro-eco-cart | `clients.product.url=http://localhost:8080`, `clients.inventory.url=http://localhost:8082`, `clients.user.url=http://localhost:8086`, Feign circuit breaker defaults |
 | inventoryService | 8082 | micro-eco-inventory | `spring.data.redis.host=${REDIS_HOST:localhost}`, `port=${REDIS_PORT:6379}` |
-| orderService | 8083 | micro-eco-order | `clients.payment.url` (8084), `clients.product.url` (8080), `clients.inventory.url` (8082), Resilience4j |
-| paymentService | 8084 | micro-eco-payment | |
+| orderService | 8083 | micro-eco-order | `clients.payment.url` (8084), `clients.product.url` (8080), `clients.inventory.url` (8082), `clients.cart.url` (8081), `clients.shipping.url` (8085), Resilience4j (incl. a `paymentService` instance) |
+| paymentService | 8084 | micro-eco-payment | `clients.order.url=http://localhost:8083`, Resilience4j circuit breaker defaults, time limiter 3 s |
 | shippingService | 8085 | micro-eco-shipping | |
 | userService | 8086 | micro-eco-user | `jwt.secret=${JWT_SECRET}`, `jwt.access-ttl-minutes=15`, `jwt.refresh-ttl-days=7`, `jwt.guest-ttl-days=30` |
-| reviewService | 8087 | micro-eco-review | |
+| reviewService | 8087 | micro-eco-review | `clients.order.url=http://localhost:8083`, `clients.user.url=http://localhost:8086`, `reviews.report-hide-threshold=3` (distinct reporters that hide a review) |
 | searchService | 8088 | micro-eco-search | |
 | notificationService | 8089 | micro-eco-notification | |
 | analyticsService | 8090 | micro-eco-analytics | |
@@ -44,10 +44,13 @@ plus tracing (`management.zipkin...` -> http://localhost:9411/api/v2/spans, samp
 | `springdoc.swagger-ui.urls` | 11 entries | aggregated Swagger UI, each pointing to `/v3/api-docs/<service>` |
 Shared OpenAPI property (all services): `openapi.servers` (default `http://localhost:8000`), the service's own `http://localhost:<port>` is always appended.
 
+## Logging (shared `logback-spring.xml`)
+Console pattern `date level [appName] [correlationId] logger - msg`. Every service also writes a rolling file `${LOG_DIR:logs}/<appName>.log` (relative to the working dir by default): new file daily or at 10 MB, archives under `logs/archive`, 14 days of history, 500 MB total cap. `LOG_DIR` is read from the environment or `local-secrets.properties`. Log files are runtime output (do not commit them).
+
 ## Run locally
 1. `docker compose up -d` at repo root (mongo 27017, redis 6379, zipkin 9411). Mongo is not needed if you use Atlas. Redis is optional: without it the gateway rate limiter fails open and gateway/inventory `/actuator/health` report DOWN, but requests are still served.
 2. `cd shared && mvn clean install` (all services depend on it; after changing it run `mvn -pl . -DskipTests install`).
-3. Start order: redis + mongo, `shared` install, product, inventory, review, cart, order, user (then payment, shipping, search, notification, analytics as needed), api-gateway. Each: `cd <service> && mvn spring-boot:run`.
+3. Start order: redis + mongo, `shared` install, product, inventory, review, cart, order, user (then payment, shipping, search, notification, analytics as needed), api-gateway. Each: `cd <service> && mvn spring-boot:run`. For the full checkout/payment/review flows also start shipping, payment and search; after importing products run `POST http://localhost:8080/internal/v1/products/reindex-search` once to fill the search index.
 4. Call the API through `http://localhost:8000/api/v1/...` (login at `/api/v1/auth/login`, send `Authorization: Bearer <accessToken>`).
 5. Zipkin UI http://localhost:9411 · health `GET http://localhost:<port>/actuator/health`.
 
