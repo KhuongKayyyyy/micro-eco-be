@@ -35,6 +35,7 @@ public class GlobalExceptionHandler {
                 .message(ex.getMessage())
                 .status(ex.getStatus().value())
                 .path(request.getRequestURI())
+                .details(ex.getDetails())
                 .build();
         return ResponseEntity.status(ex.getStatus()).body(ApiResponse.error(error));
     }

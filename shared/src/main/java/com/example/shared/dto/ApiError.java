@@ -23,7 +23,8 @@ public class ApiError {
     private String message;
     private int status;
     private String path;
-    private List<String> details;
+    /** Optional structured details, e.g. a list of {sku, requested, available} objects for stock conflicts. */
+    private List<?> details;
     private Map<String, String> fieldErrors;
 
     public static ApiError of(String code, String message, int status) {

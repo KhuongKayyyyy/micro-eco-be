@@ -61,7 +61,8 @@ public final class AccessPolicy {
             return Access.PUBLIC;
         }
         if (matches(path, "/api/v1/cart") || matches(path, "/api/v1/guest-cart")) {
-            return path.endsWith("/merge-to-user") ? Access.USER : Access.GUEST_OK;
+            return path.endsWith("/merge-to-user") || path.endsWith("/merge-from-guest")
+                    ? Access.USER : Access.GUEST_OK;
         }
         return Access.USER;
     }
