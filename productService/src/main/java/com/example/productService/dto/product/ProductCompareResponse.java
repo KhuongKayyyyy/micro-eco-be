@@ -17,11 +17,24 @@ public class ProductCompareResponse {
         private String id;
         private String name;
         private String brandName;
+        private String categoryId;
         private String categoryName;
         private BigDecimal price;
+        private BigDecimal listPrice;
         private String thumbnail;
         private Double averageRating;
+        private List<SkuItem> skus;
         private List<AttributeItem> attributes;
+    }
+
+    @Data
+    @Builder
+    public static class SkuItem {
+        private String sku;
+        private String color;
+        private BigDecimal price;
+        /** Available stock; null when InventoryService is unavailable. */
+        private Integer stockQuantity;
     }
 
     @Data

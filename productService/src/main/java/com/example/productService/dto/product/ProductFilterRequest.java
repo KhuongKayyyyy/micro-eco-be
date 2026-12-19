@@ -17,6 +17,8 @@ public class ProductFilterRequest {
     private String categoryId;
     private String brandId;
     private Boolean available;
+    /** Case- and accent-insensitive "contains" match on the product name. */
+    private String keyword;
 
     // Attribute search fields (support multi-choice via comma-separated values).
     // Each one maps to a product attribute name, see ProductServiceImpl#search.

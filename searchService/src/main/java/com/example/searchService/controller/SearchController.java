@@ -50,6 +50,14 @@ public class SearchController {
     }
 
     @Tag(name = "Internal - Search", description = "Service-to-service only. Blocked by the API gateway.")
+    @Operation(summary = "Index many products", description = "Service-to-service only, blocked by the API gateway. Upserts a batch of products (used by the product-side full reindex).")
+    @ApiResponse(responseCode = "400", description = "Validation failed (products is required; each item needs productId, name and price)")
+    @PostMapping("/internal/v1/search/index/products/batch")
+    public IndexResponse indexProductsBatch(@RequestBody @Valid IndexProductsBatchRequest request) {
+        return searchService.indexProductsBatch(request);
+    }
+
+    @Tag(name = "Internal - Search", description = "Service-to-service only. Blocked by the API gateway.")
     @Operation(summary = "Remove a product from the index", description = "Service-to-service only, blocked by the API gateway.")
     @DeleteMapping("/internal/v1/search/index/products/{productId}")
     public void deleteProductIndex(@Parameter(description = "Product id") @PathVariable String productId) {
@@ -57,7 +65,7 @@ public class SearchController {
     }
 
     @Tag(name = "Internal - Search", description = "Service-to-service only. Blocked by the API gateway.")
-    @Operation(summary = "Rebuild the full index", description = "Service-to-service only, blocked by the API gateway. Reindexes all products.")
+    @Operation(summary = "Index status after a rebuild", description = "Service-to-service only, blocked by the API gateway. Returns the number of indexed documents. The rebuild itself is driven by productService (POST /internal/v1/products/reindex-search), which pushes all products to the batch index endpoint.")
     @PostMapping("/internal/v1/search/reindex/full")
     public IndexResponse reindexFull() {
         return searchService.reindexFull();

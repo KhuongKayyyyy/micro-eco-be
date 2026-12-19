@@ -39,19 +39,19 @@ public class ProductController {
         return productService.getHighestPrice(brandId, categoryId);
     }
 
-    @Operation(summary = "Search and filter products", description = "Filter by categoryId (root or sub-category), brandId, price range, RAM, chipset, storage... Multiple attribute values are comma-separated (OR). Supports pagination and sorting (sortBy, sortDirection asc|desc).")
+    @Operation(summary = "Search and filter products", description = "Filter by keyword (name, case- and accent-insensitive), categoryId (root or sub-category), brandId, price range, RAM, chipset, storage... Multiple attribute values are comma-separated (OR). Supports pagination and sorting (sortBy, sortDirection asc|desc).")
     @GetMapping("/search")
     public Page<ProductSummaryResponse> search(@ParameterObject @Valid @ModelAttribute ProductFilterRequest request) {
         return productService.search(request);
     }
 
-    @Operation(summary = "Search suggestions", description = "Up to 10 products whose name contains the keyword (case-insensitive).")
+    @Operation(summary = "Search suggestions", description = "Up to 10 products whose name contains the keyword (case- and accent-insensitive). Each item carries id, text, thumbnail, price, listPrice and the sku of the cheapest SKU.")
     @GetMapping("/suggest")
     public SearchSuggestResponse suggest(@Parameter(description = "Keyword", example = "iphone") @RequestParam String keyword) {
         return productService.suggest(keyword);
     }
 
-    @Operation(summary = "Compare products", description = "Pass several ids: ?ids=a&ids=b or ?ids=a,b. Returns the specifications of each product.")
+    @Operation(summary = "Compare products", description = "Pass 2 to 3 distinct ids: ?ids=a&ids=b or ?ids=a,b. All products must share the same root category. Returns products in the order of ids with price, listPrice, categoryId, SKUs (sku, color, price, stockQuantity) and specifications. 400 if fewer than 2 or more than 3 ids or categories differ; 404 if an id is unknown.")
     @GetMapping("/compare")
     public ProductCompareResponse compare(@Parameter(description = "Product ids") @RequestParam List<String> ids) {
         return productService.compare(ids);

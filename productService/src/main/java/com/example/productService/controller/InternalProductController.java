@@ -2,6 +2,7 @@ package com.example.productService.controller;
 
 import com.example.productService.dto.internal.BatchProductRequest;
 import com.example.productService.dto.internal.ProductSnapshotResponse;
+import com.example.productService.dto.internal.ReindexSearchResponse;
 import com.example.productService.dto.product.ProductSummaryResponse;
 import com.example.productService.service.ProductService;
 import jakarta.validation.Valid;
@@ -19,6 +20,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class InternalProductController {
     private final ProductService productService;
+
+    @Operation(summary = "Rebuild the search index", description = "Pages through all products and pushes them to SearchService in batches (search.index.batch-size). Returns total, indexed and failed counts. Synchronous; run it after bulk imports.")
+    @PostMapping("/reindex-search")
+    public ReindexSearchResponse reindexSearch() {
+        return productService.reindexSearch();
+    }
 
     @Operation(summary = "Get products by a list of ids", description = "Body: { productIds: [...] }.")
     @PostMapping("/batch-ids")

@@ -1,6 +1,7 @@
 package com.example.productService.service;
 
 import com.example.productService.dto.internal.ProductSnapshotResponse;
+import com.example.productService.dto.internal.ReindexSearchResponse;
 import com.example.productService.dto.product.*;
 import org.springframework.data.domain.Page;
 
@@ -42,4 +43,7 @@ public interface ProductService {
     SearchSuggestResponse suggest(String keyword);
 
     ProductCompareResponse compare(List<String> productIds);
+
+    /** Pushes every product to SearchService in batches. */
+    ReindexSearchResponse reindexSearch();
 }

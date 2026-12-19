@@ -6,6 +6,10 @@ import com.example.productService.client.dto.RatingSummary;
 import com.example.productService.client.dto.StockBatchRequest;
 import com.example.productService.client.dto.StockBatchResponse;
 import com.example.productService.dto.internal.ProductSnapshotResponse;
+import com.example.productService.dto.internal.ReindexSearchResponse;
+import com.example.productService.util.TextUtils;
+import com.example.productService.util.WarrantyParser;
+import com.example.shared.exception.ValidationException;
 import com.example.productService.dto.product.*;
 import com.example.productService.dto.brand.BrandResponse;
 import com.example.productService.dto.product_category.ProductCategoryResponse;
@@ -59,6 +63,9 @@ public class ProductServiceImpl implements ProductService {
     private final MongoTemplate mongoTemplate;
     private final InventoryClient inventoryClient;
     private final ReviewClient reviewClient;
+    private final ProductSearchIndexer searchIndexer;
+
+    private static final int MAX_COMPARE_PRODUCTS = 3;
 
     @Override
     public ProductCreateResponse create(ProductRequest request) {
@@ -67,6 +74,7 @@ public class ProductServiceImpl implements ProductService {
         if (ProductMapper.ensureSkus(entity)) {
             entity = repository.save(entity);
         }
+        searchIndexer.upsert(entity);
         return ProductMapper.toCreateResponse(entity);
     }
 
@@ -129,6 +137,11 @@ public class ProductServiceImpl implements ProductService {
         }
 
         Query query = new Query();
+
+        if (StringUtils.hasText(req.getKeyword())) {
+            query.addCriteria(Criteria.where("name")
+                    .regex(".*" + TextUtils.toAccentInsensitiveRegex(req.getKeyword()) + ".*", "i"));
+        }
 
         if (StringUtils.hasText(req.getCategoryId())) {
             // Match root category OR any sub-category/collection (e.g. Laptop > Gaming)
@@ -262,12 +275,15 @@ public class ProductServiceImpl implements ProductService {
         ProductMapper.updateEntity(entity, request);
         ProductMapper.ensureSkus(entity);
 
-        return toResponse(repository.save(entity));
+        Product saved = repository.save(entity);
+        searchIndexer.upsert(saved);
+        return toResponse(saved);
     }
 
     @Override
     public void delete(String id) {
         repository.deleteById(id);
+        searchIndexer.delete(id);
     }
 
     @Override
@@ -308,7 +324,7 @@ public class ProductServiceImpl implements ProductService {
                 .stockQuantity(totalStock)
                 .averageRating(rating != null ? rating.getAverageRating() : null)
                 .totalReviews(rating != null && rating.getTotalReviews() != null ? rating.getTotalReviews() : 0)
-                .warrantyMonths(12)
+                .warrantyMonths(WarrantyParser.monthsOrDefault(entity.getAttributes()))
                 .attributes(toDetailAttributeList(entity.getAttributes()))
                 .variants(toDetailVariantList(entity, stockBySku))
                 .images(entity.getImages())
@@ -390,7 +406,7 @@ public class ProductServiceImpl implements ProductService {
                 .listPrice(listPrice)
                 .salePrice(salePrice)
                 .vat(BigDecimal.valueOf(10)) // 10% VAT
-                .warrantyMonths(12)
+                .warrantyMonths(WarrantyParser.monthsOrDefault(entity.getAttributes()))
                 .build();
     }
 
@@ -409,40 +425,95 @@ public class ProductServiceImpl implements ProductService {
         }
 
         Query query = new Query();
-        query.addCriteria(Criteria.where("name").regex(".*" + Pattern.quote(keyword) + ".*", "i"));
+        query.addCriteria(Criteria.where("name")
+                .regex(".*" + TextUtils.toAccentInsensitiveRegex(keyword) + ".*", "i"));
         query.limit(10);
 
         List<SearchSuggestResponse.SuggestItem> items = mongoTemplate.find(query, Product.class)
                 .stream()
-                .map(p -> SearchSuggestResponse.SuggestItem.builder()
-                        .type("PRODUCT")
-                        .id(p.getId())
-                        .text(p.getName())
-                        .thumbnail(p.getImages() != null && !p.getImages().isEmpty() ? p.getImages().get(0) : null)
-                        .build())
+                .map(p -> {
+                    Product.ProductSku cheapest = cheapestSku(p);
+                    return SearchSuggestResponse.SuggestItem.builder()
+                            .type("PRODUCT")
+                            .id(p.getId())
+                            .text(p.getName())
+                            .thumbnail(p.getImages() != null && !p.getImages().isEmpty() ? p.getImages().get(0) : null)
+                            .price(p.getPrice())
+                            .listPrice(p.getListPrice() != null ? p.getListPrice() : p.getPrice())
+                            .sku(cheapest != null ? cheapest.getSku() : null)
+                            .build();
+                })
                 .toList();
 
         return SearchSuggestResponse.builder().suggestions(items).build();
     }
 
+    private Product.ProductSku cheapestSku(Product product) {
+        if (product.getSkus() == null) {
+            return null;
+        }
+        return product.getSkus().stream()
+                .filter(s -> s != null && s.getSku() != null)
+                .min(java.util.Comparator.comparing(
+                        (Product.ProductSku s) -> s.getPrice() != null ? s.getPrice() : BigDecimal.valueOf(Long.MAX_VALUE)))
+                .orElse(null);
+    }
+
     @Override
     public ProductCompareResponse compare(List<String> productIds) {
-        List<ProductCompareResponse.ProductCompareItem> items = repository.findAllById(productIds)
-                .stream()
+        List<String> ids = productIds == null ? List.of() : productIds.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (ids.size() < 2 || ids.size() > MAX_COMPARE_PRODUCTS) {
+            throw new ValidationException("Provide between 2 and " + MAX_COMPARE_PRODUCTS
+                    + " distinct product ids to compare");
+        }
+
+        Map<String, Product> byId = new HashMap<>();
+        repository.findAllById(ids).forEach(p -> byId.put(p.getId(), p));
+        List<Product> products = new ArrayList<>();
+        for (String id : ids) {
+            Product product = byId.get(id);
+            if (product == null) {
+                throw new NotFoundException("Product", id);
+            }
+            products.add(product);
+        }
+
+        long distinctCategories = products.stream().map(Product::getCategoryId).distinct().count();
+        if (distinctCategories > 1) {
+            throw new ValidationException("Products must belong to the same category to be compared");
+        }
+
+        List<ProductCompareResponse.ProductCompareItem> items = products.stream()
                 .map(p -> {
                     String brandName = brandRepository.findById(p.getBrandId())
                             .map(Brand::getName).orElse("Unknown");
                     String categoryName = productCategoryRepository.findById(p.getCategoryId())
                             .map(ProductCategory::getName).orElse("Unknown");
+                    Map<String, Integer> stockBySku = fetchStockBySku(p);
 
                     return ProductCompareResponse.ProductCompareItem.builder()
                             .id(p.getId())
                             .name(p.getName())
                             .brandName(brandName)
+                            .categoryId(p.getCategoryId())
                             .categoryName(categoryName)
                             .price(p.getPrice())
+                            .listPrice(p.getListPrice() != null ? p.getListPrice() : p.getPrice())
                             .thumbnail(p.getImages() != null && !p.getImages().isEmpty() ? p.getImages().get(0) : null)
                             .averageRating(resolveAverageRating(p.getId()))
+                            .skus(p.getSkus() == null ? List.of() : p.getSkus().stream()
+                                    .map(s -> ProductCompareResponse.SkuItem.builder()
+                                            .sku(s.getSku())
+                                            .color(s.getColor())
+                                            .price(s.getPrice())
+                                            .stockQuantity(stockBySku == null ? null
+                                                    : stockBySku.getOrDefault(s.getSku(), 0))
+                                            .build())
+                                    .toList())
                             .attributes(p.getAttributes() != null ? p.getAttributes().stream()
                                     .map(a -> ProductCompareResponse.AttributeItem.builder()
                                             .group(a.getGroup())
@@ -456,6 +527,12 @@ public class ProductServiceImpl implements ProductService {
 
         return ProductCompareResponse.builder().products(items).build();
     }
+
+    @Override
+    public ReindexSearchResponse reindexSearch() {
+        return searchIndexer.reindexAll();
+    }
+
 
     private List<ProductDetailResponse.ProductAttributeResponse> toDetailAttributeList(List<Product.ProductAttribute> attributes) {
         if (attributes == null) return List.of();
